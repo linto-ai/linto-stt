@@ -509,3 +509,32 @@ class TestNemoDocker:
         assert get_expected_regex(str(test_audio_bonjour), "fr").search(result), (
             f"Unexpected transcription: {result}"
         )
+
+
+@pytest.mark.nemo
+@pytest.mark.uv
+@pytest.mark.gpu
+class TestNemoFluidSpeech:
+    """FluidVoice-Labs/fluid-speech-pro, a fine-tune of nvidia/parakeet-tdt-0.6b-v3 whose
+    checkpoint adds a block that the NeMo model class does not have (a frame cleaner after
+    the subsampling) and the weights of an optional "clean mode": the block is added, the
+    optional weights are left out."""
+
+    @pytest.mark.parametrize(
+        "uv_server",
+        list(_nemo_configs("cuda", ["false"], model="FluidVoice-Labs/fluid-speech-pro")),
+        indirect=True,
+    )
+    def test_transcription_http(self, uv_server, test_audio_bonjour):
+        result = transcribe_http(uv_server["url"], str(test_audio_bonjour))
+        assert get_expected_regex(str(test_audio_bonjour), "fr").search(result), (
+            f"Unexpected transcription: {result}"
+        )
+
+    @pytest.mark.parametrize("uv_server", [
+        _nemo_hotwords_config("hotwords-fluid", "rnnt_bpe", hotwords=HOTWORDS_BONJOUR,
+                              MODEL="FluidVoice-Labs/fluid-speech-pro"),
+    ], indirect=True)
+    def test_hotwords_spelling(self, uv_server, test_audio_bonjour):
+        result = transcribe_http(uv_server["url"], str(test_audio_bonjour))
+        assert "BonJour" in result, f"Expected hotword spelling 'BonJour' in transcription: {result!r}"

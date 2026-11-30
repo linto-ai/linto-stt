@@ -125,6 +125,7 @@ The model is downloaded from HuggingFace to the cache folder and loaded at start
 | [NVIDIA Canary 1b v2](https://huggingface.co/nvidia/canary-1b-v2)                                    | `nvidia/canary-1b-v2`                          | multi (25 EU) | Yes | multitask¹        | —                  | —                   | —                     | —             |
 | [LinTO French Fast Conformer PC](https://huggingface.co/linagora/linto_stt_fr_fastconformer_pc)      | `linagora/linto_stt_fr_fastconformer_pc`       | fr   | Yes         | `hybrid_bpe_rnnt` | —                  | —                   | —                     | —             |
 | [qvac TranscribePsy 250M EU-sub](https://huggingface.co/qvac/TranscribePsy-250M-EU-sub)             | `qvac/TranscribePsy-250M-EU-sub`               | multi (8 EU)² | Yes | `rnnt_bpe`        | —                  | —                   | —                     | —             |
+| [FluidVoice fluid-speech-pro](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro)               | `FluidVoice-Labs/fluid-speech-pro`             | multi (25 EU)³ | Yes | `rnnt_bpe`       | —                  | —                   | —                     | —             |
 
 ¹ Canary is an encoder-decoder multitask model (ASR + speech translation, `EncDecMultiTaskModel`). `ARCHITECTURE` is ignored for it; pick the spoken language with `LANGUAGE` (e.g. `LANGUAGE=fr`). `—` = not benchmarked here (see the model card).
 
@@ -134,9 +135,9 @@ and its French accuracy were checked in LINAGORA's ASR benchmark (2026-11-30), n
 `ARCHITECTURE` only matters for hybrid models (it picks their CTC or RNN-T decoder): the model class (CTC,
 RNN-T / TDT, hybrid, Canary) is the one saved in the checkpoint.
 
-Not supported as is: [FluidVoice fluid-speech-pro](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro)
-(a fine-tune of Parakeet TDT 0.6b v3). Its `.nemo` file also holds an optional "clean mode" module that NeMo's
-model class does not have, so loading fails ("Unexpected key(s) in state_dict: clean_mode...").
+³ A fine-tune of Parakeet TDT 0.6b v3, language detected by the model. Its checkpoint adds a block that NeMo's
+model class does not have (a frame cleaner after the subsampling): the engine adds it, as FluidVoice's
+`fluid_speech.py` does. The weights of its optional "clean mode" (edited instead of verbatim text) are not used.
 
 More models available on [NVIDIA HuggingFace](https://huggingface.co/nvidia).
 
