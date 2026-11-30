@@ -192,6 +192,18 @@ MODEL=Qwen/Qwen3-ASR-1.7B-hf DEVICE=cuda BACKEND=transformers uv run main.py -m 
   `Qwen/Qwen3-ASR-1.7B` repo, which targets the separate `qwen-asr` package.
 - **VRAM:** the bigger checkpoints need a big GPU (Voxtral-Small is 24B,
   Granite-3.3 is 8B); the Mini/2B ones fit a single mid-range GPU.
+- **Not supported (yet)**, among the open models of the Open ASR Leaderboard
+  (2026-11-30):
+  - `ibm-granite/granite-speech-4.1-2b-nar` (`granite_speech_nar`): despite its
+    name, not a Granite-Speech model of the table above but a non-autoregressive
+    one, with its own remote code and transcription method; vLLM does not serve it.
+  - `hf-audio/omniasr-llm-*-v2` (Meta Omnilingual ASR, `omniasr`): its processor
+    has `apply_transcription_request`, so it would be taken for Qwen3-ASR, whose
+    loading class and decoding do not fit it. Needs transformers >= 5.24.
+  - `microsoft/Phi-4-multimodal-instruct`: through vLLM's chat endpoint with its
+    speech LoRA (`speech-lora/`), which the engine does not pass to vLLM.
+  - `salesforce-sovereign-intelligence/SOV-Transcribe-1`: remote code
+    (transformers 5.19 to 5.22) and 26.6B parameters.
 
 All require **transformers >= 5.13** (the `hf` / `hf-vllm` extra); seq2seq
 models (Cohere, Whisper) also use `librosa` (included). The `vllm` backend can
