@@ -173,15 +173,21 @@ MODEL=Qwen/Qwen3-ASR-1.7B-hf DEVICE=cuda BACKEND=transformers uv run main.py -m 
 | **Voxtral** (`voxtral`) \* | `mistralai/Voxtral-Mini-3B-2507`, `mistralai/Voxtral-Small-24B-2507` | ✅ | ✅ | ❌ |
 | **Granite-Speech** (`granite_speech`) \* | `ibm-granite/granite-speech-5.0-2b`, `ibm-granite/granite-speech-4.1-2b`, `ibm-granite/granite-speech-3.3-8b` | ✅ | ✅ 5.0 only | ✅ 5.0, 4.1 |
 | **Whisper** (`whisper`) | `openai/whisper-large-v3`, `openai/whisper-large-v3-turbo` | ✅ | ✅ | ❌ |
+| **Phi-4-multimodal** (`phi4mm`) \* | `microsoft/Phi-4-multimodal-instruct` | ✅ | ❌ | ❌ |
 | **Omnilingual ASR** (`omniasr`) † | `hf-audio/omniasr-llm-7b-v2`, `hf-audio/omniasr-llm-3b-v2`, `hf-audio/omniasr-llm-1b-v2`, `hf-audio/omniasr-llm-300m-v2` | ✅ ‡ | ✅ | ❌ |
 
 - **Backends.** Qwen3-ASR, Cohere and Whisper run on **both** the `transformers`
   and `vllm` backends (on `transformers`, Whisper decodes audio over 30 s with
   transformers' sequential long-form decoding). The **\*-marked** models
-  (Voxtral, Granite-Speech) run on the **`vllm` backend only** for now (their
+  (Voxtral, Granite-Speech, Phi-4-multimodal) run on the **`vllm` backend only** for now (their
   in-process `transformers` path is not wired). vLLM serves Voxtral via the
   same transcription endpoint as the others. Granite-Speech goes through vLLM's
-  chat endpoint instead (see [Granite-Speech](#granite-speech)).
+  chat endpoint instead (see [Granite-Speech](#granite-speech)), and so does
+  Phi-4-multimodal, with the speech LoRA adapter of its repository (`speech-lora/`,
+  passed to vLLM by the engine) and its ASR prompt ("Transcribe the audio to text.").
+  Phi-4-multimodal detects the language itself (it cannot be forced) and takes no
+  hotwords; its audio languages are English, Chinese, German, French, Italian,
+  Japanese, Spanish and Portuguese.
   The **†-marked** model (Omnilingual ASR, Meta's LLM variants converted to
   transformers) runs on the **`transformers` backend only** (vLLM does not serve
   it), and needs transformers >= 5.24.
@@ -203,8 +209,6 @@ MODEL=Qwen/Qwen3-ASR-1.7B-hf DEVICE=cuda BACKEND=transformers uv run main.py -m 
   - `ibm-granite/granite-speech-4.1-2b-nar` (`granite_speech_nar`): despite its
     name, not a Granite-Speech model of the table above but a non-autoregressive
     one, with its own remote code and transcription method; vLLM does not serve it.
-  - `microsoft/Phi-4-multimodal-instruct`: through vLLM's chat endpoint with its
-    speech LoRA (`speech-lora/`), which the engine does not pass to vLLM.
   - `salesforce-sovereign-intelligence/SOV-Transcribe-1`: remote code
     (transformers 5.19 to 5.22) and 26.6B parameters.
 

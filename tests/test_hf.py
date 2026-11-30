@@ -28,6 +28,8 @@ WHISPER_MODEL = "openai/whisper-large-v3-turbo"
 GRANITE_MODEL = "ibm-granite/granite-speech-5.0-2b"
 # Omnilingual ASR (LLM variant, model type "omniasr"): the 1B one fits a 16 GB GPU with the aligner
 OMNIASR_MODEL = "hf-audio/omniasr-llm-1b-v2"
+# Phi-4-multimodal: vLLM chat endpoint with its speech LoRA adapter
+PHI4_MODEL = "microsoft/Phi-4-multimodal-instruct"
 
 # Hotwords biasing demo on Hotel20sec.wav: unprompted, the 0.6B model mis-hears
 # the spoken "chambre double" ("double room") as "chambre d'eau". Supplying
@@ -300,6 +302,26 @@ class TestHfOmniASRTransformers:
         {"engine": "hf", "mode": "http", "port": 0,
          "env_overrides": {"MODEL": OMNIASR_MODEL, "LANGUAGE": "fr", "DEVICE": "cuda", "BACKEND": "transformers"}},
         id="omniasr-transformers")], indirect=True)
+    def test_integration(self, uv_server, test_audio_bonjour):
+        result = transcribe_http(uv_server["url"], str(test_audio_bonjour), full=True)
+        assert get_expected_regex(str(test_audio_bonjour), "fr").search(result["text"]), (
+            f"Unexpected transcription: {result}"
+        )
+        assert result["language"] == "fr"
+
+
+class TestHfPhi4Vllm:
+    """Phi-4-multimodal (model type "phi4mm") on the vllm backend: chat endpoint,
+    with the speech LoRA adapter of its repository served under the name "speech".
+    No forced language (the model detects it): the engine's language identification
+    gives the language of the response."""
+
+    pytestmark = VLLM_MARKS
+
+    @pytest.mark.parametrize("uv_server", [pytest.param(
+        {"engine": "hf", "mode": "http", "port": 0,
+         "env_overrides": {"MODEL": PHI4_MODEL, "DEVICE": "cuda", "BACKEND": "vllm", **EAGER}},
+        id="phi4-vllm")], indirect=True)
     def test_integration(self, uv_server, test_audio_bonjour):
         result = transcribe_http(uv_server["url"], str(test_audio_bonjour), full=True)
         assert get_expected_regex(str(test_audio_bonjour), "fr").search(result["text"]), (
