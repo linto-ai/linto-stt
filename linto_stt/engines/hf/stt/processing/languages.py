@@ -58,6 +58,9 @@ def _accepted_languages(model_name, processor):
         # trained with (it rejects any other).
         module = sys.modules.get(type(processor).__module__)
         codes = getattr(module, "LANGUAGE_CODE_TO_NAME", None)
+        # Omnilingual ASR: the ISO 639-1 codes its processor maps to the model's own
+        # language codes (it rejects any other ISO code).
+        codes = codes or getattr(module, "ISO_639_1_TO_LANGUAGE", None)
         if codes:
             return frozenset(codes)
     try:

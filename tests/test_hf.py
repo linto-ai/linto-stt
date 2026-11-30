@@ -26,6 +26,8 @@ WHISPER_MODEL = "openai/whisper-large-v3-turbo"
 # Granite Speech 5.0: served through vLLM's chat endpoint, with the prompts of
 # its model card (punctuation, keywords, a given language).
 GRANITE_MODEL = "ibm-granite/granite-speech-5.0-2b"
+# Omnilingual ASR (LLM variant, model type "omniasr"): the 1B one fits a 16 GB GPU with the aligner
+OMNIASR_MODEL = "hf-audio/omniasr-llm-1b-v2"
 
 # Hotwords biasing demo on Hotel20sec.wav: unprompted, the 0.6B model mis-hears
 # the spoken "chambre double" ("double room") as "chambre d'eau". Supplying
@@ -121,6 +123,9 @@ class TestHfCapabilities:
         # argument): it can be forced, and auto-detected otherwise.
         whisper = detect_capabilities(AutoProcessor.from_pretrained(WHISPER_MODEL))
         assert whisper == {"hotwords": False, "language_spec": True, "language_auto": True}
+        # Omnilingual ASR: no hotword prompt; an optional language (language-agnostic otherwise).
+        omniasr = detect_capabilities(AutoProcessor.from_pretrained(OMNIASR_MODEL))
+        assert omniasr == {"hotwords": False, "language_spec": True, "language_auto": True}
 
     def test_long_audio_handling_per_model(self, monkeypatch):
         """On the vllm backend the engine sends the whole file, except for the
@@ -277,6 +282,24 @@ class TestHfCohereTransformers:
         "uv_server", [_cohere_config("fr", "cohere-transformers", backend="transformers")],
         indirect=True,
     )
+    def test_integration(self, uv_server, test_audio_bonjour):
+        result = transcribe_http(uv_server["url"], str(test_audio_bonjour), full=True)
+        assert get_expected_regex(str(test_audio_bonjour), "fr").search(result["text"]), (
+            f"Unexpected transcription: {result}"
+        )
+        assert result["language"] == "fr"
+
+
+class TestHfOmniASRTransformers:
+    """Omnilingual ASR (model type "omniasr") on the transformers backend: an audio LLM
+    whose processor has apply_transcription_request, as Qwen3-ASR, but its own decoding."""
+
+    pytestmark = VLLM_MARKS
+
+    @pytest.mark.parametrize("uv_server", [pytest.param(
+        {"engine": "hf", "mode": "http", "port": 0,
+         "env_overrides": {"MODEL": OMNIASR_MODEL, "LANGUAGE": "fr", "DEVICE": "cuda", "BACKEND": "transformers"}},
+        id="omniasr-transformers")], indirect=True)
     def test_integration(self, uv_server, test_audio_bonjour):
         result = transcribe_http(uv_server["url"], str(test_audio_bonjour), full=True)
         assert get_expected_regex(str(test_audio_bonjour), "fr").search(result["text"]), (

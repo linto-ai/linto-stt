@@ -270,13 +270,16 @@ class TransformersASRBackend:
     def __init__(self, processor, model):
         self.processor = processor
         self.model = model
-        # Qwen3-ASR exposes apply_transcription_request (chat + hotword prompt);
-        # other transformers ASR (e.g. cohere_asr) use the plain seq2seq API.
-        self._is_qwen = hasattr(processor, "apply_transcription_request")
+        # Audio LLMs expose apply_transcription_request (Qwen3-ASR, with a hotword
+        # prompt; Omnilingual ASR); other transformers ASR (e.g. cohere_asr) use the
+        # plain seq2seq API. Qwen3-ASR's decoding (return_format="parsed", which also
+        # gives the detected language) is its own.
+        self._uses_request = hasattr(processor, "apply_transcription_request")
+        self._is_qwen = self._uses_request and getattr(model.config, "model_type", None) == "qwen3_asr"
         self._is_whisper = _is_whisper_processor(processor)
         # Seq2seq models (Cohere, Whisper) handle long audio themselves, so the
         # engine must NOT also chunk them.
-        self.handles_long_audio = not self._is_qwen
+        self.handles_long_audio = not self._uses_request
         caps = detect_capabilities(processor)
         self.supports_hotwords = caps["hotwords"]
         self.supports_language_spec = caps["language_spec"]
@@ -287,13 +290,13 @@ class TransformersASRBackend:
 
     def transcribe(self, audio, language=None, prompt=None):
         """Transcribe one 16 kHz mono float32 segment -> (text, detected_language)."""
-        if self._is_qwen:
-            return self._transcribe_qwen(audio, language, prompt)
+        if self._uses_request:
+            return self._transcribe_request(audio, language, prompt)
         if self._is_whisper:
             return self._transcribe_whisper(audio, language)
         return self._transcribe_seq2seq(audio, language)
 
-    def _transcribe_qwen(self, audio, language, prompt):
+    def _transcribe_request(self, audio, language, prompt):
         request_kwargs = {}
         if language:
             request_kwargs["language"] = language
@@ -307,6 +310,11 @@ class TransformersASRBackend:
         with torch.inference_mode():
             output_ids = self.model.generate(**inputs, max_new_tokens=MAX_NEW_TOKENS)
 
+        if not self._is_qwen:
+            # e.g. Omnilingual ASR (omniasr): the generated text is the transcription,
+            # and the model does not report a language.
+            text = self.processor.batch_decode(output_ids[:, input_len:], skip_special_tokens=True)[0]
+            return text.strip(), None
         parsed = self.processor.decode(
             output_ids[:, input_len:], return_format="parsed"
         )[0]

@@ -173,6 +173,7 @@ MODEL=Qwen/Qwen3-ASR-1.7B-hf DEVICE=cuda BACKEND=transformers uv run main.py -m 
 | **Voxtral** (`voxtral`) \* | `mistralai/Voxtral-Mini-3B-2507`, `mistralai/Voxtral-Small-24B-2507` | ✅ | ✅ | ❌ |
 | **Granite-Speech** (`granite_speech`) \* | `ibm-granite/granite-speech-5.0-2b`, `ibm-granite/granite-speech-4.1-2b`, `ibm-granite/granite-speech-3.3-8b` | ✅ | ✅ 5.0 only | ✅ 5.0, 4.1 |
 | **Whisper** (`whisper`) | `openai/whisper-large-v3`, `openai/whisper-large-v3-turbo` | ✅ | ✅ | ❌ |
+| **Omnilingual ASR** (`omniasr`) † | `hf-audio/omniasr-llm-7b-v2`, `hf-audio/omniasr-llm-3b-v2`, `hf-audio/omniasr-llm-1b-v2`, `hf-audio/omniasr-llm-300m-v2` | ✅ ‡ | ✅ | ❌ |
 
 - **Backends.** Qwen3-ASR, Cohere and Whisper run on **both** the `transformers`
   and `vllm` backends (on `transformers`, Whisper decodes audio over 30 s with
@@ -181,6 +182,11 @@ MODEL=Qwen/Qwen3-ASR-1.7B-hf DEVICE=cuda BACKEND=transformers uv run main.py -m 
   in-process `transformers` path is not wired). vLLM serves Voxtral via the
   same transcription endpoint as the others. Granite-Speech goes through vLLM's
   chat endpoint instead (see [Granite-Speech](#granite-speech)).
+  The **†-marked** model (Omnilingual ASR, Meta's LLM variants converted to
+  transformers) runs on the **`transformers` backend only** (vLLM does not serve
+  it), and needs transformers >= 5.24.
+- ‡ Omnilingual ASR without a language runs in its language-agnostic mode; it
+  does not report the language (the engine's language identification does, when on).
 - **Word-level timestamps** (via the forced aligner) work for *every* model.
 - **Capabilities are detected from the model's processor signature, not its
   name**, so a request asking for an unsupported feature (hotwords on a model
@@ -197,15 +203,12 @@ MODEL=Qwen/Qwen3-ASR-1.7B-hf DEVICE=cuda BACKEND=transformers uv run main.py -m 
   - `ibm-granite/granite-speech-4.1-2b-nar` (`granite_speech_nar`): despite its
     name, not a Granite-Speech model of the table above but a non-autoregressive
     one, with its own remote code and transcription method; vLLM does not serve it.
-  - `hf-audio/omniasr-llm-*-v2` (Meta Omnilingual ASR, `omniasr`): its processor
-    has `apply_transcription_request`, so it would be taken for Qwen3-ASR, whose
-    loading class and decoding do not fit it. Needs transformers >= 5.24.
   - `microsoft/Phi-4-multimodal-instruct`: through vLLM's chat endpoint with its
     speech LoRA (`speech-lora/`), which the engine does not pass to vLLM.
   - `salesforce-sovereign-intelligence/SOV-Transcribe-1`: remote code
     (transformers 5.19 to 5.22) and 26.6B parameters.
 
-All require **transformers >= 5.13** (the `hf` / `hf-vllm` extra); seq2seq
+All require **transformers >= 5.13** (the `hf` extra installs >= 5.24, for Omnilingual ASR; the `hf-vllm` extra >= 5.22); seq2seq
 models (Cohere, Whisper) also use `librosa` (included). The `vllm` backend can
 serve any vLLM-servable ASR model, so **more leaderboard models can be added by
 listing + validating them** (no code), e.g. MOSS-Transcribe-Diarize
