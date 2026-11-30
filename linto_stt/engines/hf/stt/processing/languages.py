@@ -64,9 +64,17 @@ def _accepted_languages(model_name, processor):
         if codes:
             return frozenset(codes)
     try:
-        from transformers import AutoConfig
+        if processor is not None and type(processor).__module__.startswith("transformers_modules"):
+            # Remote-code model (e.g. granite_speech_nar): transformers cannot load its
+            # config without running that code (it would ask for trust_remote_code),
+            # so read config.json itself.
+            from .load_model import _raw_config
 
-        codes = getattr(AutoConfig.from_pretrained(model_name), "supported_languages", None)
+            codes = _raw_config(model_name).get("supported_languages")
+        else:
+            from transformers import AutoConfig
+
+            codes = getattr(AutoConfig.from_pretrained(model_name), "supported_languages", None)
     except Exception as err:  # unreadable config: fall back to Whisper's table
         logger.warning(f"Could not read the config of {model_name}: {err}")
         codes = None

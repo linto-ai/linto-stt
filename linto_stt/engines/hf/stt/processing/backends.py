@@ -277,9 +277,12 @@ class TransformersASRBackend:
         self._uses_request = hasattr(processor, "apply_transcription_request")
         self._is_qwen = self._uses_request and getattr(model.config, "model_type", None) == "qwen3_asr"
         self._is_whisper = _is_whisper_processor(processor)
+        # Non-autoregressive Granite Speech (remote code): processor(audios) ->
+        # model.transcribe() -> processor.batch_decode(preds).
+        self._is_nar = getattr(model.config, "model_type", None) == "granite_speech_nar"
         # Seq2seq models (Cohere, Whisper) handle long audio themselves, so the
         # engine must NOT also chunk them.
-        self.handles_long_audio = not self._uses_request
+        self.handles_long_audio = not (self._uses_request or self._is_nar)
         caps = detect_capabilities(processor)
         self.supports_hotwords = caps["hotwords"]
         self.supports_language_spec = caps["language_spec"]
@@ -292,6 +295,8 @@ class TransformersASRBackend:
         """Transcribe one 16 kHz mono float32 segment -> (text, detected_language)."""
         if self._uses_request:
             return self._transcribe_request(audio, language, prompt)
+        if self._is_nar:
+            return self._transcribe_nar(audio)
         if self._is_whisper:
             return self._transcribe_whisper(audio, language)
         return self._transcribe_seq2seq(audio, language)
@@ -320,6 +325,14 @@ class TransformersASRBackend:
         )[0]
         text = (parsed.get("transcription") or "").strip()
         return text, parsed.get("language")
+
+    def _transcribe_nar(self, audio):
+        # No language nor prompt: the model detects the language and takes no hotwords
+        # (its processor call takes neither, see detect_capabilities).
+        inputs = self.processor([torch.as_tensor(audio)], device=self.model.device)
+        with torch.inference_mode():
+            output = self.model.transcribe(**inputs)
+        return self.processor.batch_decode(output.preds)[0].strip(), None
 
     def _transcribe_seq2seq(self, audio, language):
         # Seq2seq ASR (e.g. Cohere): language is required and there is no hotword

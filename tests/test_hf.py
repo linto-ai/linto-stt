@@ -30,6 +30,8 @@ GRANITE_MODEL = "ibm-granite/granite-speech-5.0-2b"
 OMNIASR_MODEL = "hf-audio/omniasr-llm-1b-v2"
 # Phi-4-multimodal: vLLM chat endpoint with its speech LoRA adapter
 PHI4_MODEL = "microsoft/Phi-4-multimodal-instruct"
+# Non-autoregressive Granite Speech (model type "granite_speech_nar", remote code)
+GRANITE_NAR_MODEL = "ibm-granite/granite-speech-4.1-2b-nar"
 
 # Hotwords biasing demo on Hotel20sec.wav: unprompted, the 0.6B model mis-hears
 # the spoken "chambre double" ("double room") as "chambre d'eau". Supplying
@@ -322,6 +324,26 @@ class TestHfPhi4Vllm:
         {"engine": "hf", "mode": "http", "port": 0,
          "env_overrides": {"MODEL": PHI4_MODEL, "DEVICE": "cuda", "BACKEND": "vllm", **EAGER}},
         id="phi4-vllm")], indirect=True)
+    def test_integration(self, uv_server, test_audio_bonjour):
+        result = transcribe_http(uv_server["url"], str(test_audio_bonjour), full=True)
+        assert get_expected_regex(str(test_audio_bonjour), "fr").search(result["text"]), (
+            f"Unexpected transcription: {result}"
+        )
+        assert result["language"] == "fr"
+
+
+class TestHfGraniteNarTransformers:
+    """Non-autoregressive Granite Speech on the transformers backend, with the code of
+    its repository and its own transcribe() method. No forced language (the model
+    detects it): the engine's language identification gives the language of the
+    response. Without flash-attn, the engine uses SDPA (one segment at a time)."""
+
+    pytestmark = VLLM_MARKS
+
+    @pytest.mark.parametrize("uv_server", [pytest.param(
+        {"engine": "hf", "mode": "http", "port": 0,
+         "env_overrides": {"MODEL": GRANITE_NAR_MODEL, "DEVICE": "cuda", "BACKEND": "transformers"}},
+        id="granite-nar-transformers")], indirect=True)
     def test_integration(self, uv_server, test_audio_bonjour):
         result = transcribe_http(uv_server["url"], str(test_audio_bonjour), full=True)
         assert get_expected_regex(str(test_audio_bonjour), "fr").search(result["text"]), (
