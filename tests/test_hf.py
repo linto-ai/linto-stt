@@ -761,10 +761,38 @@ class TestHfGraniteVllm:
         )
 
 
-def _long_config(model, id):
-    env = {"MODEL": model, "LANGUAGE": "fr", "DEVICE": "cuda", "BACKEND": "vllm"}
+def _long_config(model, id, eager=False):
+    env = {"MODEL": model, "LANGUAGE": "fr", "DEVICE": "cuda", "BACKEND": "vllm",
+           **(EAGER if eager else {})}
     return pytest.param(
         {"engine": "hf", "mode": "http", "port": 0, "env_overrides": env}, id=id
+    )
+
+
+CHUNKED_AUDIO_REPEATS = 18  # x 20 s = 6 minutes
+
+
+@pytest.fixture(scope="module")
+def chunked_audio(tmp_path_factory):
+    """A 6-minute WAV (the 20 s hotel dialogue repeated): longer than the chunks
+    the engine cuts for the models vLLM does not window (240 s, 120 s for
+    Granite), so it is cut into 2 or 3 chunks."""
+    import numpy as np
+    import wavio
+
+    clip = wavio.read(str(Path(__file__).resolve().parent / "Hotel20sec.wav"))
+    path = tmp_path_factory.mktemp("chunked_audio") / "hotel_6min.wav"
+    wavio.write(str(path), np.tile(clip.data, (CHUNKED_AUDIO_REPEATS, 1)), clip.rate,
+                sampwidth=clip.sampwidth)
+    return path
+
+
+def _assert_whole_file(result, repeats):
+    # The whole file must be transcribed, not a truncated part: the dialogue
+    # says "chambre" at least once per repetition (allow a few misses).
+    count = len(re.findall(r"chambre", result, flags=re.IGNORECASE))
+    assert count >= int(0.8 * repeats), (
+        f"'chambre' found {count} times for {repeats} repetitions: {result[:300]}..."
     )
 
 
@@ -776,27 +804,31 @@ def _long_config(model, id):
 @pytest.mark.long
 @pytest.mark.skipif(not _vllm_installed(), reason="vllm extra not installed")
 class TestHfLongAudio:
-    """A file of 14 minutes on the vllm backend, with the default memory
-    settings. Two cases: a model that vLLM cuts into 30 s windows (Qwen3-ASR:
-    the engine sends the whole file) and models that it does not (Voxtral, and
-    Granite through the chat endpoint: the engine cuts the file itself, else the
-    request exceeds the context)."""
+    """Long files on the vllm backend, with the default memory settings.
+
+    - A model that vLLM cuts into 30 s windows (Qwen3-ASR): the engine sends the
+      whole file, so a 14-minute file checks vLLM's limits on one upload (25 MB
+      and 600 s by default, raised by the engine). Compiled (production setting).
+    - Models that vLLM does not window (Voxtral, and Granite through the chat
+      endpoint): the engine cuts the file itself, else the request exceeds the
+      context. A 6-minute file is enough to be cut into several chunks; eager
+      mode, to save the compilation time.
+    """
+
+    @pytest.mark.parametrize("uv_server", [_long_config(TEST_MODEL, "long-qwen")], indirect=True)
+    def test_long_file_windowed_by_vllm(self, uv_server, long_audio):
+        result = transcribe_http(uv_server["url"], str(long_audio), timeout=900)
+        _assert_whole_file(result, LONG_AUDIO_REPEATS)
 
     @pytest.mark.parametrize(
         "uv_server",
-        [_long_config(TEST_MODEL, "long-qwen"), _long_config(VOXTRAL_MODEL, "long-voxtral"),
-         _long_config(GRANITE_MODEL, "long-granite")],
+        [_long_config(VOXTRAL_MODEL, "long-voxtral", eager=True),
+         _long_config(GRANITE_MODEL, "long-granite", eager=True)],
         indirect=True,
     )
-    def test_long_file(self, uv_server, long_audio):
-        result = transcribe_http(uv_server["url"], str(long_audio), timeout=900)
-        # The whole file must be transcribed, not a truncated part: the dialogue
-        # says "chambre" at least once per repetition (allow a few misses).
-        count = len(re.findall(r"chambre", result, flags=re.IGNORECASE))
-        assert count >= int(0.8 * LONG_AUDIO_REPEATS), (
-            f"'chambre' found {count} times for {LONG_AUDIO_REPEATS} repetitions: "
-            f"{result[:300]}..."
-        )
+    def test_long_file_cut_by_engine(self, uv_server, chunked_audio):
+        result = transcribe_http(uv_server["url"], str(chunked_audio), timeout=900)
+        _assert_whole_file(result, CHUNKED_AUDIO_REPEATS)
 
 
 # ---------------------------------------------------------------------------

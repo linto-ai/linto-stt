@@ -520,21 +520,15 @@ class TestNemoFluidSpeech:
     the subsampling) and the weights of an optional "clean mode": the block is added, the
     optional weights are left out."""
 
-    @pytest.mark.parametrize(
-        "uv_server",
-        list(_nemo_configs("cuda", ["false"], model="FluidVoice-Labs/fluid-speech-pro")),
-        indirect=True,
-    )
-    def test_transcription_http(self, uv_server, test_audio_bonjour):
+    # One server for both checks (a server start takes about a minute).
+    @pytest.mark.parametrize("uv_server", [
+        _nemo_hotwords_config("fluid-vad_false-http", "rnnt_bpe", MODEL="FluidVoice-Labs/fluid-speech-pro"),
+    ], indirect=True)
+    def test_transcription_and_hotwords(self, uv_server, test_audio_bonjour):
+        """The model transcribes, and the hotwords of a request reach its decoding."""
         result = transcribe_http(uv_server["url"], str(test_audio_bonjour))
         assert get_expected_regex(str(test_audio_bonjour), "fr").search(result), (
             f"Unexpected transcription: {result}"
         )
-
-    @pytest.mark.parametrize("uv_server", [
-        _nemo_hotwords_config("hotwords-fluid", "rnnt_bpe", hotwords=HOTWORDS_BONJOUR,
-                              MODEL="FluidVoice-Labs/fluid-speech-pro"),
-    ], indirect=True)
-    def test_hotwords_spelling(self, uv_server, test_audio_bonjour):
-        result = transcribe_http(uv_server["url"], str(test_audio_bonjour))
+        result = transcribe_http(uv_server["url"], str(test_audio_bonjour), hotwords=HOTWORDS_BONJOUR)
         assert "BonJour" in result, f"Expected hotword spelling 'BonJour' in transcription: {result!r}"
