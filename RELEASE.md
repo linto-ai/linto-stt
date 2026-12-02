@@ -1,3 +1,11 @@
+# 2.2.1
+- HF engine: new models
+    - Phi-4-multimodal, on the vLLM backend only (chat endpoint, with the speech LoRA adapter of its repository)
+    - Omnilingual ASR (Meta's `omniasr` LLM variants), on the transformers backend only
+    - Non-autoregressive Granite Speech 4.1 2B (`granite-speech-4.1-2b-nar`, with the code of its repository), on the transformers backend only
+- HF engine: transformers >= 5.24 (needed by Omnilingual ASR) for both the `hf` and `hf-vllm` extras, so also in the GPU Docker image
+- NeMo engine: support FluidVoice `fluid-speech-pro` (a Parakeet TDT 0.6B v3 fine-tune), whose checkpoint adds a block that NeMo's model class does not have (a frame cleaner after the subsampling): the engine adds it; the weights of its optional "clean mode" are not used
+
 # 2.2.0
 - Hotwords are now a **per-request** parameter (the `hotwords` HTTP query parameter / Celery task argument) in addition to the `HOTWORDS` environment default, mirroring the existing per-request `language` handling (previously Whisper-only and settable only via the environment)
 - New **HF** engine (`STT_ENGINE=hf`, HTTP and Celery task modes): Hugging Face ASR models, served with vLLM (default) or in-process `transformers`, with word timestamps. Supported models: Qwen3-ASR, Cohere Transcribe, Whisper, and on the vLLM backend Voxtral and Granite Speech (3.3, 4.1 and 5.0, with the prompts of their model card: punctuation and capitalization, hotwords for 4.1 and 5.0, a given language for 5.0). Requests without a language get it identified first (SpeechBrain ECAPA, among the model's documented languages, else the ones it supports, see `LANGUAGE_IDENTIFICATION_LANGUAGES`; `LANGUAGE_IDENTIFICATION`, on by default; `LANGUAGE_IDENTIFICATION_MODEL` for a local copy). The engine runs without internet access, with pre-filled caches or local model folders (documented in its README). See the [engine README](linto_stt/engines/hf/README.md)

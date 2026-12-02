@@ -7,12 +7,37 @@ _DTYPES = {
     "auto": "auto",
 }
 
+# Model types served with the code of their repository (trust_remote_code), unknown
+# to transformers: ibm-granite/granite-speech-4.1-2b-nar (non-autoregressive).
+REMOTE_CODE_MODEL_TYPES = frozenset({"granite_speech_nar"})
+
+
+def _raw_config(model_name):
+    """A checkpoint's config.json as a dict, read without transformers (which cannot
+    load the config of a model type it does not know without its remote code)."""
+    import json
+    import os
+
+    path = os.path.join(model_name, "config.json")
+    if not os.path.isfile(path):
+        from huggingface_hub import hf_hub_download
+
+        path = hf_hub_download(model_name, "config.json")
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _raw_model_type(model_name):
+    return _raw_config(model_name).get("model_type", "")
+
 
 def load_asr_model(model_name, device, dtype="bfloat16", attn_implementation=None):
     """Load a transformers-native ASR processor + model, by checkpoint model type.
 
     - ``qwen3_asr`` (e.g. Qwen/Qwen3-ASR-1.7B-hf): an LLM-style model loaded via
       Qwen3ASRForConditionalGeneration (apply_transcription_request protocol).
+    - other models whose processor has ``apply_transcription_request`` (e.g.
+      ``omniasr``, hf-audio/omniasr-llm-*-v2): AutoModelForMultimodalLM.
     - any other type (e.g. ``cohere_asr``): a Whisper-like speech-to-text
       encoder-decoder, loaded via AutoModelForSpeechSeq2Seq (built-in support,
       no remote code).
@@ -23,10 +48,14 @@ def load_asr_model(model_name, device, dtype="bfloat16", attn_implementation=Non
     """
     from transformers import AutoConfig, AutoProcessor
 
-    config = AutoConfig.from_pretrained(model_name)
-    model_type = getattr(config, "model_type", "")
     torch_dtype = _DTYPES.get(dtype, torch.bfloat16)
     device_map = "auto" if "cuda" in str(device) else str(device)
+    model_type = _raw_model_type(model_name)
+    if model_type in REMOTE_CODE_MODEL_TYPES:
+        return _load_remote_code_model(model_name, torch_dtype, device_map, attn_implementation)
+
+    config = AutoConfig.from_pretrained(model_name)
+    model_type = getattr(config, "model_type", "")
 
     processor = AutoProcessor.from_pretrained(model_name)
 
@@ -41,6 +70,13 @@ def load_asr_model(model_name, device, dtype="bfloat16", attn_implementation=Non
         if attn_implementation:
             kwargs["attn_implementation"] = attn_implementation
         model = _ModelCls.from_pretrained(model_name, **kwargs).eval()
+    elif hasattr(processor, "apply_transcription_request"):
+        from transformers import AutoModelForMultimodalLM
+
+        kwargs = {"dtype": torch_dtype, "device_map": device_map}
+        if attn_implementation:
+            kwargs["attn_implementation"] = attn_implementation
+        model = AutoModelForMultimodalLM.from_pretrained(model_name, **kwargs).eval()
     else:
         from transformers import AutoModelForSpeechSeq2Seq
 
@@ -48,6 +84,25 @@ def load_asr_model(model_name, device, dtype="bfloat16", attn_implementation=Non
         if attn_implementation:
             kwargs["attn_implementation"] = attn_implementation
         model = AutoModelForSpeechSeq2Seq.from_pretrained(model_name, **kwargs).eval()
+    return processor, model
+
+
+def _load_remote_code_model(model_name, torch_dtype, device_map, attn_implementation=None):
+    """A model of REMOTE_CODE_MODEL_TYPES: granite_speech_nar, with its own
+    transcribe() method. Its card asks for flash_attention_2, which keeps the
+    recordings of a packed batch apart; the engine sends one segment at a time, so
+    SDPA gives the same result when flash-attn is not installed."""
+    import importlib.util
+
+    from transformers import AutoModel, AutoProcessor
+
+    if not attn_implementation:
+        attn_implementation = "flash_attention_2" if importlib.util.find_spec("flash_attn") else "sdpa"
+    processor = AutoProcessor.from_pretrained(model_name, trust_remote_code=True)
+    model = AutoModel.from_pretrained(
+        model_name, trust_remote_code=True, dtype=torch_dtype, device_map=device_map,
+        attn_implementation=attn_implementation,
+    ).eval()
     return processor, model
 
 

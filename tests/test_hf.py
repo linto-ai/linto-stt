@@ -26,6 +26,12 @@ WHISPER_MODEL = "openai/whisper-large-v3-turbo"
 # Granite Speech 5.0: served through vLLM's chat endpoint, with the prompts of
 # its model card (punctuation, keywords, a given language).
 GRANITE_MODEL = "ibm-granite/granite-speech-5.0-2b"
+# Omnilingual ASR (LLM variant, model type "omniasr"): the 1B one fits a 16 GB GPU with the aligner
+OMNIASR_MODEL = "hf-audio/omniasr-llm-1b-v2"
+# Phi-4-multimodal: vLLM chat endpoint with its speech LoRA adapter
+PHI4_MODEL = "microsoft/Phi-4-multimodal-instruct"
+# Non-autoregressive Granite Speech (model type "granite_speech_nar", remote code)
+GRANITE_NAR_MODEL = "ibm-granite/granite-speech-4.1-2b-nar"
 
 # Hotwords biasing demo on Hotel20sec.wav: unprompted, the 0.6B model mis-hears
 # the spoken "chambre double" ("double room") as "chambre d'eau". Supplying
@@ -121,6 +127,9 @@ class TestHfCapabilities:
         # argument): it can be forced, and auto-detected otherwise.
         whisper = detect_capabilities(AutoProcessor.from_pretrained(WHISPER_MODEL))
         assert whisper == {"hotwords": False, "language_spec": True, "language_auto": True}
+        # Omnilingual ASR: no hotword prompt; an optional language (language-agnostic otherwise).
+        omniasr = detect_capabilities(AutoProcessor.from_pretrained(OMNIASR_MODEL))
+        assert omniasr == {"hotwords": False, "language_spec": True, "language_auto": True}
 
     def test_long_audio_handling_per_model(self, monkeypatch):
         """On the vllm backend the engine sends the whole file, except for the
@@ -277,6 +286,64 @@ class TestHfCohereTransformers:
         "uv_server", [_cohere_config("fr", "cohere-transformers", backend="transformers")],
         indirect=True,
     )
+    def test_integration(self, uv_server, test_audio_bonjour):
+        result = transcribe_http(uv_server["url"], str(test_audio_bonjour), full=True)
+        assert get_expected_regex(str(test_audio_bonjour), "fr").search(result["text"]), (
+            f"Unexpected transcription: {result}"
+        )
+        assert result["language"] == "fr"
+
+
+class TestHfOmniASRTransformers:
+    """Omnilingual ASR (model type "omniasr") on the transformers backend: an audio LLM
+    whose processor has apply_transcription_request, as Qwen3-ASR, but its own decoding."""
+
+    pytestmark = VLLM_MARKS
+
+    @pytest.mark.parametrize("uv_server", [pytest.param(
+        {"engine": "hf", "mode": "http", "port": 0,
+         "env_overrides": {"MODEL": OMNIASR_MODEL, "LANGUAGE": "fr", "DEVICE": "cuda", "BACKEND": "transformers"}},
+        id="omniasr-transformers")], indirect=True)
+    def test_integration(self, uv_server, test_audio_bonjour):
+        result = transcribe_http(uv_server["url"], str(test_audio_bonjour), full=True)
+        assert get_expected_regex(str(test_audio_bonjour), "fr").search(result["text"]), (
+            f"Unexpected transcription: {result}"
+        )
+        assert result["language"] == "fr"
+
+
+class TestHfPhi4Vllm:
+    """Phi-4-multimodal (model type "phi4mm") on the vllm backend: chat endpoint,
+    with the speech LoRA adapter of its repository served under the name "speech".
+    No forced language (the model detects it): the engine's language identification
+    gives the language of the response."""
+
+    pytestmark = VLLM_MARKS
+
+    @pytest.mark.parametrize("uv_server", [pytest.param(
+        {"engine": "hf", "mode": "http", "port": 0,
+         "env_overrides": {"MODEL": PHI4_MODEL, "DEVICE": "cuda", "BACKEND": "vllm", **EAGER}},
+        id="phi4-vllm")], indirect=True)
+    def test_integration(self, uv_server, test_audio_bonjour):
+        result = transcribe_http(uv_server["url"], str(test_audio_bonjour), full=True)
+        assert get_expected_regex(str(test_audio_bonjour), "fr").search(result["text"]), (
+            f"Unexpected transcription: {result}"
+        )
+        assert result["language"] == "fr"
+
+
+class TestHfGraniteNarTransformers:
+    """Non-autoregressive Granite Speech on the transformers backend, with the code of
+    its repository and its own transcribe() method. No forced language (the model
+    detects it): the engine's language identification gives the language of the
+    response. Without flash-attn, the engine uses SDPA (one segment at a time)."""
+
+    pytestmark = VLLM_MARKS
+
+    @pytest.mark.parametrize("uv_server", [pytest.param(
+        {"engine": "hf", "mode": "http", "port": 0,
+         "env_overrides": {"MODEL": GRANITE_NAR_MODEL, "DEVICE": "cuda", "BACKEND": "transformers"}},
+        id="granite-nar-transformers")], indirect=True)
     def test_integration(self, uv_server, test_audio_bonjour):
         result = transcribe_http(uv_server["url"], str(test_audio_bonjour), full=True)
         assert get_expected_regex(str(test_audio_bonjour), "fr").search(result["text"]), (
@@ -694,10 +761,38 @@ class TestHfGraniteVllm:
         )
 
 
-def _long_config(model, id):
-    env = {"MODEL": model, "LANGUAGE": "fr", "DEVICE": "cuda", "BACKEND": "vllm"}
+def _long_config(model, id, eager=False):
+    env = {"MODEL": model, "LANGUAGE": "fr", "DEVICE": "cuda", "BACKEND": "vllm",
+           **(EAGER if eager else {})}
     return pytest.param(
         {"engine": "hf", "mode": "http", "port": 0, "env_overrides": env}, id=id
+    )
+
+
+CHUNKED_AUDIO_REPEATS = 18  # x 20 s = 6 minutes
+
+
+@pytest.fixture(scope="module")
+def chunked_audio(tmp_path_factory):
+    """A 6-minute WAV (the 20 s hotel dialogue repeated): longer than the chunks
+    the engine cuts for the models vLLM does not window (240 s, 120 s for
+    Granite), so it is cut into 2 or 3 chunks."""
+    import numpy as np
+    import wavio
+
+    clip = wavio.read(str(Path(__file__).resolve().parent / "Hotel20sec.wav"))
+    path = tmp_path_factory.mktemp("chunked_audio") / "hotel_6min.wav"
+    wavio.write(str(path), np.tile(clip.data, (CHUNKED_AUDIO_REPEATS, 1)), clip.rate,
+                sampwidth=clip.sampwidth)
+    return path
+
+
+def _assert_whole_file(result, repeats):
+    # The whole file must be transcribed, not a truncated part: the dialogue
+    # says "chambre" at least once per repetition (allow a few misses).
+    count = len(re.findall(r"chambre", result, flags=re.IGNORECASE))
+    assert count >= int(0.8 * repeats), (
+        f"'chambre' found {count} times for {repeats} repetitions: {result[:300]}..."
     )
 
 
@@ -709,27 +804,31 @@ def _long_config(model, id):
 @pytest.mark.long
 @pytest.mark.skipif(not _vllm_installed(), reason="vllm extra not installed")
 class TestHfLongAudio:
-    """A file of 14 minutes on the vllm backend, with the default memory
-    settings. Two cases: a model that vLLM cuts into 30 s windows (Qwen3-ASR:
-    the engine sends the whole file) and models that it does not (Voxtral, and
-    Granite through the chat endpoint: the engine cuts the file itself, else the
-    request exceeds the context)."""
+    """Long files on the vllm backend, with the default memory settings.
+
+    - A model that vLLM cuts into 30 s windows (Qwen3-ASR): the engine sends the
+      whole file, so a 14-minute file checks vLLM's limits on one upload (25 MB
+      and 600 s by default, raised by the engine). Compiled (production setting).
+    - Models that vLLM does not window (Voxtral, and Granite through the chat
+      endpoint): the engine cuts the file itself, else the request exceeds the
+      context. A 6-minute file is enough to be cut into several chunks; eager
+      mode, to save the compilation time.
+    """
+
+    @pytest.mark.parametrize("uv_server", [_long_config(TEST_MODEL, "long-qwen")], indirect=True)
+    def test_long_file_windowed_by_vllm(self, uv_server, long_audio):
+        result = transcribe_http(uv_server["url"], str(long_audio), timeout=900)
+        _assert_whole_file(result, LONG_AUDIO_REPEATS)
 
     @pytest.mark.parametrize(
         "uv_server",
-        [_long_config(TEST_MODEL, "long-qwen"), _long_config(VOXTRAL_MODEL, "long-voxtral"),
-         _long_config(GRANITE_MODEL, "long-granite")],
+        [_long_config(VOXTRAL_MODEL, "long-voxtral", eager=True),
+         _long_config(GRANITE_MODEL, "long-granite", eager=True)],
         indirect=True,
     )
-    def test_long_file(self, uv_server, long_audio):
-        result = transcribe_http(uv_server["url"], str(long_audio), timeout=900)
-        # The whole file must be transcribed, not a truncated part: the dialogue
-        # says "chambre" at least once per repetition (allow a few misses).
-        count = len(re.findall(r"chambre", result, flags=re.IGNORECASE))
-        assert count >= int(0.8 * LONG_AUDIO_REPEATS), (
-            f"'chambre' found {count} times for {LONG_AUDIO_REPEATS} repetitions: "
-            f"{result[:300]}..."
-        )
+    def test_long_file_cut_by_engine(self, uv_server, chunked_audio):
+        result = transcribe_http(uv_server["url"], str(chunked_audio), timeout=900)
+        _assert_whole_file(result, CHUNKED_AUDIO_REPEATS)
 
 
 # ---------------------------------------------------------------------------

@@ -122,8 +122,22 @@ The model is downloaded from HuggingFace to the cache folder and loaded at start
 | [NVIDIA Nemotron ASR Streaming 0.6b](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b)  | `nvidia/nemotron-3.5-asr-streaming-0.6b`       | multi | Yes        | `rnnt_bpe`        | —                  | —                   | —                     | ~2.5          |
 | [NVIDIA Parakeet TDT 0.6b v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)                    | `nvidia/parakeet-tdt-0.6b-v3`                  | multi (25 EU) | Yes | `rnnt_bpe`        | —                  | —                   | —                     | ~2.7          |
 | [NVIDIA Canary 1b Flash](https://huggingface.co/nvidia/canary-1b-flash)                              | `nvidia/canary-1b-flash`                       | en/de/es/fr | Yes   | multitask¹        | —                  | —                   | —                     | ~4.5          |
+| [NVIDIA Canary 1b v2](https://huggingface.co/nvidia/canary-1b-v2)                                    | `nvidia/canary-1b-v2`                          | multi (25 EU) | Yes | multitask¹        | —                  | —                   | —                     | —             |
+| [LinTO French Fast Conformer PC](https://huggingface.co/linagora/linto_stt_fr_fastconformer_pc)      | `linagora/linto_stt_fr_fastconformer_pc`       | fr   | Yes         | `hybrid_bpe_rnnt` | —                  | —                   | —                     | —             |
+| [qvac TranscribePsy 250M EU-sub](https://huggingface.co/qvac/TranscribePsy-250M-EU-sub)             | `qvac/TranscribePsy-250M-EU-sub`               | multi (8 EU)² | Yes | `rnnt_bpe`        | —                  | —                   | —                     | —             |
+| [FluidVoice fluid-speech-pro](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro)               | `FluidVoice-Labs/fluid-speech-pro`             | multi (25 EU)³ | Yes | `rnnt_bpe`       | —                  | —                   | —                     | —             |
 
 ¹ Canary is an encoder-decoder multitask model (ASR + speech translation, `EncDecMultiTaskModel`). `ARCHITECTURE` is ignored for it; pick the spoken language with `LANGUAGE` (e.g. `LANGUAGE=fr`). `—` = not benchmarked here (see the model card).
+
+² Dutch, English, French, German, Italian, Polish, Portuguese and Spanish, detected by the model. Its loading
+and its French accuracy were checked in LINAGORA's ASR benchmark (2026-11-30), not yet in this engine.
+
+`ARCHITECTURE` only matters for hybrid models (it picks their CTC or RNN-T decoder): the model class (CTC,
+RNN-T / TDT, hybrid, Canary) is the one saved in the checkpoint.
+
+³ A fine-tune of Parakeet TDT 0.6b v3, language detected by the model. Its checkpoint adds a block that NeMo's
+model class does not have (a frame cleaner after the subsampling): the engine adds it, as FluidVoice's
+`fluid_speech.py` does. The weights of its optional "clean mode" (edited instead of verbatim text) are not used.
 
 More models available on [NVIDIA HuggingFace](https://huggingface.co/nvidia).
 

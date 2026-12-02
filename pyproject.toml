@@ -68,8 +68,8 @@ hf = [
     # Transformers-native ASR models (e.g. Qwen3-ASR, checkpoint model type
     # 'qwen3_asr') need transformers >= 5.13. This conflicts with NeMo's
     # transformers, so the engine extras are declared mutually exclusive in
-    # [tool.uv] below.
-    "transformers>=5.13.0",
+    # [tool.uv] below. Omnilingual ASR (model type 'omniasr') needs >= 5.24.
+    "transformers>=5.24.0",
     "accelerate",
     "torchaudio>=2.9.0",
     "torchcodec>=0.9.1",
@@ -91,7 +91,7 @@ hf-vllm = [
     # omitted on purpose (not needed here, and it fails to load under vLLM's
     # torch). vLLM is a fast-moving, version-sensitive dependency, so it is tight
     # pinned (like faster-whisper / onnx elsewhere); bump deliberately.
-    "transformers>=5.22.0",  # forced aligner needs >=5.22 (5.17 lacks audio_config)
+    "transformers>=5.24.0",  # Omnilingual ASR (omniasr) needs >=5.24; the forced aligner >=5.22
     "accelerate",
     "torchaudio",
     "wavio>=0.0.9",

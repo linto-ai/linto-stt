@@ -170,17 +170,34 @@ MODEL=Qwen/Qwen3-ASR-1.7B-hf DEVICE=cuda BACKEND=transformers uv run main.py -m 
 |---|---|:---:|:---:|:---:|
 | **Qwen3-ASR** (`qwen3_asr`) | `Qwen/Qwen3-ASR-1.7B-hf` (default), `Qwen/Qwen3-ASR-0.6B-hf` | ✅ | ✅ | ✅ |
 | **Cohere Transcribe** (`cohere_asr`) | `CohereLabs/cohere-transcribe-03-2026` | ❌ | ✅ | ❌ |
+| **Whisper** (`whisper`) | `openai/whisper-large-v3`, `openai/whisper-large-v3-turbo` | ✅ | ✅ | ❌ |
 | **Voxtral** (`voxtral`) \* | `mistralai/Voxtral-Mini-3B-2507`, `mistralai/Voxtral-Small-24B-2507` | ✅ | ✅ | ❌ |
 | **Granite-Speech** (`granite_speech`) \* | `ibm-granite/granite-speech-5.0-2b`, `ibm-granite/granite-speech-4.1-2b`, `ibm-granite/granite-speech-3.3-8b` | ✅ | ✅ 5.0 only | ✅ 5.0, 4.1 |
-| **Whisper** (`whisper`) | `openai/whisper-large-v3`, `openai/whisper-large-v3-turbo` | ✅ | ✅ | ❌ |
+| **Granite-Speech NAR** (`granite_speech_nar`) † | `ibm-granite/granite-speech-4.1-2b-nar` | ✅ | ❌ | ❌ |
+| **Phi-4-multimodal** (`phi4mm`) \* | `microsoft/Phi-4-multimodal-instruct` | ✅ | ❌ | ❌ |
+| **Omnilingual ASR** (`omniasr`) † | `hf-audio/omniasr-llm-7b-v2`, `hf-audio/omniasr-llm-3b-v2`, `hf-audio/omniasr-llm-1b-v2`, `hf-audio/omniasr-llm-300m-v2` | ✅ ‡ | ✅ | ❌ |
 
 - **Backends.** Qwen3-ASR, Cohere and Whisper run on **both** the `transformers`
   and `vllm` backends (on `transformers`, Whisper decodes audio over 30 s with
   transformers' sequential long-form decoding). The **\*-marked** models
-  (Voxtral, Granite-Speech) run on the **`vllm` backend only** for now (their
+  (Voxtral, Granite-Speech, Phi-4-multimodal) run on the **`vllm` backend only** for now (their
   in-process `transformers` path is not wired). vLLM serves Voxtral via the
   same transcription endpoint as the others. Granite-Speech goes through vLLM's
-  chat endpoint instead (see [Granite-Speech](#granite-speech)).
+  chat endpoint instead (see [Granite-Speech](#granite-speech)), and so does
+  Phi-4-multimodal, with the speech LoRA adapter of its repository (`speech-lora/`,
+  passed to vLLM by the engine) and its ASR prompt ("Transcribe the audio to text.").
+  Phi-4-multimodal detects the language itself (it cannot be forced) and takes no
+  hotwords; its audio languages are English, Chinese, German, French, Italian,
+  Japanese, Spanish and Portuguese.
+  The **†-marked** models run on the **`transformers` backend only** (vLLM does
+  not serve them): Omnilingual ASR (Meta's LLM variants converted to transformers,
+  transformers >= 5.24), and the non-autoregressive Granite-Speech, served with the
+  code of its repository (`trust_remote_code`, for this model type only). Its card
+  asks for flash-attn, which keeps the recordings of a packed batch apart; without
+  it the engine uses SDPA, equivalent here since it sends one segment at a time.
+  It writes in lower case.
+- ‡ Omnilingual ASR without a language runs in its language-agnostic mode; it
+  does not report the language (the engine's language identification does, when on).
 - **Word-level timestamps** (via the forced aligner) work for *every* model.
 - **Capabilities are detected from the model's processor signature, not its
   name**, so a request asking for an unsupported feature (hotwords on a model
@@ -192,8 +209,14 @@ MODEL=Qwen/Qwen3-ASR-1.7B-hf DEVICE=cuda BACKEND=transformers uv run main.py -m 
   `Qwen/Qwen3-ASR-1.7B` repo, which targets the separate `qwen-asr` package.
 - **VRAM:** the bigger checkpoints need a big GPU (Voxtral-Small is 24B,
   Granite-3.3 is 8B); the Mini/2B ones fit a single mid-range GPU.
+- **Not supported (yet)**, among the open models of the Open ASR Leaderboard
+  (2026-11-30):
+  - `salesforce-sovereign-intelligence/SOV-Transcribe-1`: remote code
+    (transformers 5.19 to 5.22), 26.6B parameters, and a mixture-of-experts layer
+    (`torch._grouped_mm`) that needs a GPU of compute capability 9.0 or 10.0
+    (an L4 is 8.9).
 
-All require **transformers >= 5.13** (the `hf` / `hf-vllm` extra); seq2seq
+All require **transformers >= 5.13** (the `hf` and `hf-vllm` extras install >= 5.24, for Omnilingual ASR); seq2seq
 models (Cohere, Whisper) also use `librosa` (included). The `vllm` backend can
 serve any vLLM-servable ASR model, so **more leaderboard models can be added by
 listing + validating them** (no code), e.g. MOSS-Transcribe-Diarize
@@ -335,12 +358,15 @@ backends.
 - Overridable per request with the `language` query parameter (HTTP) or task
   argument.
 
-Each model has two language lists, read from its files (never from its name):
+Each model has two language lists, read from its files (never from its name), except
+Phi-4-multimodal's, declared in the engine (see below):
 
 - **Supported**: a request for another language is rejected (HTTP 400), and
   language identification chooses only among these. Taken from what the model
-  itself enforces: Qwen3-ASR's processor, Cohere's config, Whisper's tokenizer.
-  The other models accept any of Whisper's 100 codes, which is what vLLM's
+  itself enforces: Qwen3-ASR's and Omnilingual ASR's processors, Cohere's config,
+  Whisper's tokenizer. Phi-4-multimodal: its 8 audio languages, declared in the
+  engine (its processor is remote code written for an older transformers). The
+  other models accept any of Whisper's 100 codes, which is what vLLM's
   transcription endpoint accepts (it rejects any other code).
 - **Documented**: the languages of the model card metadata (`language:`). A
   supported language outside them is still transcribed, with a warning in the
@@ -354,6 +380,9 @@ Each model has two language lists, read from its files (never from its name):
 | **Whisper** (large-v3, large-v3-turbo) | 100 (Whisper's tokenizer) | 99 (no `yue`) | detects it |
 | **Voxtral** (Mini-3B, Small-24B) | 100 (vLLM) | 8: `en, es, fr, pt, hi, de, nl, it` | detects it |
 | **Granite-Speech** | 100 (vLLM). A given language is passed to 5.0 only, and rejected by 4.1 and 3.3; an identified one is returned but never passed to the model (a wrong language makes it translate) | 5.0-2b, 4.1-2b: `en, fr, de, es, pt, ja`; 3.3-8b: `en, fr, de, es, pt` | detects it |
+| **Granite-Speech NAR** (4.1-2b-nar) | 100 (Whisper's codes). A language is never passed to the model (it takes none) | `en, fr, de, es, pt` | detects it |
+| **Phi-4-multimodal** | 8: `en, zh, de, fr, it, ja, es, pt` (its audio languages). A language is never passed to the model (its prompt takes none) | same 8 | detects it |
+| **Omnilingual ASR** | 150: the ISO 639-1 codes its processor maps to the model's own codes | none usable (its card lists 1,648 languages as ISO 639-3 codes) | language-agnostic mode |
 
 With identification on (the default), a request without a language gets one
 of the **documented** languages, or of the **supported** ones when the card
