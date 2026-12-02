@@ -216,7 +216,7 @@ MODEL=Qwen/Qwen3-ASR-1.7B-hf DEVICE=cuda BACKEND=transformers uv run main.py -m 
     (`torch._grouped_mm`) that needs a GPU of compute capability 9.0 or 10.0
     (an L4 is 8.9).
 
-All require **transformers >= 5.13** (the `hf` extra installs >= 5.24, for Omnilingual ASR; the `hf-vllm` extra >= 5.22); seq2seq
+All require **transformers >= 5.13** (the `hf` and `hf-vllm` extras install >= 5.24, for Omnilingual ASR); seq2seq
 models (Cohere, Whisper) also use `librosa` (included). The `vllm` backend can
 serve any vLLM-servable ASR model, so **more leaderboard models can be added by
 listing + validating them** (no code), e.g. MOSS-Transcribe-Diarize
