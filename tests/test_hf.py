@@ -21,6 +21,9 @@ TEST_MODEL = "Qwen/Qwen3-ASR-0.6B-hf"
 # A second model family (Cohere, a Whisper-like seq2seq ASR): a different
 # processor API, no hotwords, a required language, its own long-audio chunking.
 COHERE_MODEL = "CohereLabs/cohere-transcribe-03-2026"
+# Cohere Transcribe 2 (model type "cohere_asr_v2", transformers >= 5.27), the 0.5B
+# one; the 2B one (CohereLabs/cohere-transcribe-2.0) has the same architecture.
+COHERE2_MODEL = "CohereLabs/cohere-transcribe-2.0-nano"
 # Whisper (served by the hf engine on both backends); only its processor is used here.
 WHISPER_MODEL = "openai/whisper-large-v3-turbo"
 # Granite Speech 5.0: served through vLLM's chat endpoint, with the prompts of
@@ -310,6 +313,50 @@ class TestHfOmniASRTransformers:
             f"Unexpected transcription: {result}"
         )
         assert result["language"] == "fr"
+
+
+@pytest.fixture(scope="class")
+def cohere2_server(project_root, server_timeout):
+    """Cohere Transcribe 2 nano on the transformers backend, without LANGUAGE (the
+    language is identified among its 14)."""
+    yield from _class_server(project_root, server_timeout,
+                             {"MODEL": COHERE2_MODEL, "DEVICE": "cuda", "BACKEND": "transformers"})
+
+
+@pytest.mark.hf
+@pytest.mark.uv
+@pytest.mark.gpu
+@pytest.mark.slow
+@pytest.mark.long
+class TestHfCohere2Transformers:
+    """Cohere Transcribe 2 (model type "cohere_asr_v2") on the transformers backend
+    (no vLLM release serves it): an encoder-decoder that takes an optional language
+    and cuts long audio itself (chunks of 35 s at quiet points, rejoined)."""
+
+    def test_language_identified(self, cohere2_server, test_audio_bonjour):
+        result = transcribe_http(cohere2_server["url"], str(test_audio_bonjour), full=True)
+        assert get_expected_regex(str(test_audio_bonjour), "fr").search(result["text"]), (
+            f"Unexpected transcription: {result}"
+        )
+        assert result["language"] == "fr"
+
+    def test_language_given(self, cohere2_server, test_audio_hotel):
+        result = transcribe_http(cohere2_server["url"], str(test_audio_hotel), language="fr", full=True)
+        assert get_expected_regex(str(test_audio_hotel), "fr").search(result["text"]), (
+            f"Unexpected transcription: {result}"
+        )
+        assert result["language"] == "fr" and result["words"], f"Unexpected result: {result}"
+
+    def test_long_file(self, cohere2_server, chunked_audio):
+        result = transcribe_http(cohere2_server["url"], str(chunked_audio), language="fr", timeout=900)
+        _assert_whole_file(result, CHUNKED_AUDIO_REPEATS)
+
+    def test_rejected_requests(self, cohere2_server, test_audio_bonjour):
+        """No hotword mechanism, and a language outside its 14 (HTTP 400)."""
+        with pytest.raises(RuntimeError, match=r"\(400\).*hotwords"):
+            transcribe_http(cohere2_server["url"], str(test_audio_bonjour), hotwords="Broke")
+        with pytest.raises(RuntimeError, match=r"\(400\).*not supported by this model"):
+            transcribe_http(cohere2_server["url"], str(test_audio_bonjour), language="ru")
 
 
 class TestHfPhi4Vllm:

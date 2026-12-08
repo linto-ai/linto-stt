@@ -61,6 +61,9 @@ def _accepted_languages(model_name, processor):
         # Omnilingual ASR: the ISO 639-1 codes its processor maps to the model's own
         # language codes (it rejects any other ISO code).
         codes = codes or getattr(module, "ISO_639_1_TO_LANGUAGE", None)
+        # Cohere Transcribe 2: the codes its chat template accepts (it raises an
+        # error for any other).
+        codes = codes or getattr(module, "LANGUAGES", None)
         if codes:
             return frozenset(codes)
     try:

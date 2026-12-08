@@ -56,6 +56,13 @@ LONG_FILE_SETTINGS_FROM_ENV = bool(
 # None lets transformers pick its default ("sdpa").
 ATTN_IMPLEMENTATION = os.environ.get("ATTN_IMPLEMENTATION") or None
 
+# Transcript style, for the models that have one (Cohere Transcribe 2):
+# "verbatim" keeps the disfluencies (fillers such as "euh", repetitions), "clean"
+# removes them.
+TRANSCRIPT_MODE = (os.environ.get("TRANSCRIPT_MODE") or "verbatim").strip().lower()
+if TRANSCRIPT_MODE not in ("verbatim", "clean"):
+    raise ValueError(f"Invalid TRANSCRIPT_MODE={TRANSCRIPT_MODE!r}: use 'verbatim' or 'clean'")
+
 # Default hotwords/keywords used to bias decoding (proper nouns, jargon). They
 # are passed to the model as its context `prompt`. A falsy value means no
 # biasing. Overridable per request via the `hotwords` query parameter / task

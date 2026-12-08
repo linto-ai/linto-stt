@@ -3,7 +3,8 @@
     - Phi-4-multimodal, on the vLLM backend only (chat endpoint, with the speech LoRA adapter of its repository)
     - Omnilingual ASR (Meta's `omniasr` LLM variants), on the transformers backend only
     - Non-autoregressive Granite Speech 4.1 2B (`granite-speech-4.1-2b-nar`, with the code of its repository), on the transformers backend only
-- HF engine: transformers >= 5.24 (needed by Omnilingual ASR) for both the `hf` and `hf-vllm` extras, so also in the GPU Docker image
+    - Cohere Transcribe 2 (`cohere-transcribe-2.0` and `-nano`), on the transformers backend only; `TRANSCRIPT_MODE=clean` removes its disfluencies
+- HF engine: transformers >= 5.27 (needed by Cohere Transcribe 2; Omnilingual ASR needs >= 5.24) for both the `hf` and `hf-vllm` extras, so also in the GPU Docker image
 - NeMo engine: support FluidVoice `fluid-speech-pro` (a Parakeet TDT 0.6B v3 fine-tune), whose checkpoint adds a block that NeMo's model class does not have (a frame cleaner after the subsampling): the engine adds it; the weights of its optional "clean mode" are not used
 
 # 2.2.0

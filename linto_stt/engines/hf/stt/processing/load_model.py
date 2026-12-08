@@ -36,6 +36,9 @@ def load_asr_model(model_name, device, dtype="bfloat16", attn_implementation=Non
 
     - ``qwen3_asr`` (e.g. Qwen/Qwen3-ASR-1.7B-hf): an LLM-style model loaded via
       Qwen3ASRForConditionalGeneration (apply_transcription_request protocol).
+    - ``cohere_asr_v2`` (CohereLabs/cohere-transcribe-2.0, -nano): an
+      encoder-decoder with ``apply_transcription_request``, loaded via
+      AutoModelForSpeechSeq2Seq.
     - other models whose processor has ``apply_transcription_request`` (e.g.
       ``omniasr``, hf-audio/omniasr-llm-*-v2): AutoModelForMultimodalLM.
     - any other type (e.g. ``cohere_asr``): a Whisper-like speech-to-text
@@ -70,7 +73,7 @@ def load_asr_model(model_name, device, dtype="bfloat16", attn_implementation=Non
         if attn_implementation:
             kwargs["attn_implementation"] = attn_implementation
         model = _ModelCls.from_pretrained(model_name, **kwargs).eval()
-    elif hasattr(processor, "apply_transcription_request"):
+    elif hasattr(processor, "apply_transcription_request") and model_type != "cohere_asr_v2":
         from transformers import AutoModelForMultimodalLM
 
         kwargs = {"dtype": torch_dtype, "device_map": device_map}

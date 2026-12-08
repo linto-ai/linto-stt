@@ -19,7 +19,7 @@ import os
 
 import torch
 
-from linto_stt.engines.hf.stt import MAX_NEW_TOKENS, logger
+from linto_stt.engines.hf.stt import MAX_NEW_TOKENS, TRANSCRIPT_MODE, logger
 
 from .languages import detect_languages
 from .utils import SAMPLE_RATE
@@ -274,8 +274,13 @@ class TransformersASRBackend:
         # prompt; Omnilingual ASR); other transformers ASR (e.g. cohere_asr) use the
         # plain seq2seq API. Qwen3-ASR's decoding (return_format="parsed", which also
         # gives the detected language) is its own.
-        self._uses_request = hasattr(processor, "apply_transcription_request")
-        self._is_qwen = self._uses_request and getattr(model.config, "model_type", None) == "qwen3_asr"
+        model_type = getattr(model.config, "model_type", None)
+        # Cohere Transcribe 2: an encoder-decoder with its own transcription request
+        # (language optional, transcript mode) and its own reassembly of the chunks
+        # of long audio (cut at 35 s at quiet points by its processor).
+        self._is_cohere_v2 = model_type == "cohere_asr_v2"
+        self._uses_request = hasattr(processor, "apply_transcription_request") and not self._is_cohere_v2
+        self._is_qwen = self._uses_request and model_type == "qwen3_asr"
         self._is_whisper = _is_whisper_processor(processor)
         # Non-autoregressive Granite Speech (remote code): processor(audios) ->
         # model.transcribe() -> processor.batch_decode(preds).
@@ -287,12 +292,19 @@ class TransformersASRBackend:
         self.supports_hotwords = caps["hotwords"]
         self.supports_language_spec = caps["language_spec"]
         self.supports_language_auto = caps["language_auto"]
+        if self._is_cohere_v2:
+            # Its `language` argument has no default, but None detects the language
+            # (the model does not report it); it has no hotword mechanism.
+            self.supports_language_auto = True
+            self.supports_hotwords = False
         self.accepted_languages, self.recommended_languages = detect_languages(
             model.name_or_path, processor
         )
 
     def transcribe(self, audio, language=None, prompt=None):
         """Transcribe one 16 kHz mono float32 segment -> (text, detected_language)."""
+        if self._is_cohere_v2:
+            return self._transcribe_cohere_v2(audio, language)
         if self._uses_request:
             return self._transcribe_request(audio, language, prompt)
         if self._is_nar:
@@ -325,6 +337,19 @@ class TransformersASRBackend:
         )[0]
         text = (parsed.get("transcription") or "").strip()
         return text, parsed.get("language")
+
+    def _transcribe_cohere_v2(self, audio, language):
+        inputs = self.processor.apply_transcription_request(
+            audio, language=language or None, transcript_mode=TRANSCRIPT_MODE
+        )
+        audio_chunk_index = inputs.get("audio_chunk_index")
+        inputs = inputs.to(self.model.device, dtype=self.model.dtype)
+        with torch.inference_mode():
+            output_ids = self.model.generate(**inputs, max_new_tokens=MAX_NEW_TOKENS)
+        text = self.processor.decode(
+            output_ids, skip_special_tokens=True, audio_chunk_index=audio_chunk_index
+        )[0]
+        return text.strip(), language
 
     def _transcribe_nar(self, audio):
         # No language nor prompt: the model detects the language and takes no hotwords
@@ -535,6 +560,9 @@ class VllmServeBackend:
     # that vLLM feeds whole, whose context grows with the audio duration. For
     # those the engine cuts long files itself (LONG_FILE_THRESHOLD /
     # LONG_FILE_CHUNK_LEN), like on the transformers backend.
+    # Model types that no vLLM release serves (Cohere Transcribe 2: only a dedicated
+    # vLLM Docker image does, with another checkpoint, the "-vllm" repository).
+    MODEL_TYPES_NOT_SERVED_BY_VLLM = frozenset({"cohere_asr_v2"})
     MODEL_TYPES_NOT_WINDOWED_BY_VLLM = frozenset({"voxtral"})
     # Granite Speech: transcribed through the chat endpoint (see GranitePrompts),
     # which does not cut long audio; the engine cuts it into chunks of at most
@@ -570,6 +598,11 @@ class VllmServeBackend:
         self.served_model = model_name.removesuffix("-hf")
 
         model_type = _model_type(model_name)
+        if model_type in self.MODEL_TYPES_NOT_SERVED_BY_VLLM:
+            raise RuntimeError(
+                f"vLLM does not serve {model_name} (model type {model_type!r}); use "
+                "BACKEND=transformers."
+            )
         self.chat_lora = self.CHAT_LORA_MODELS.get(model_type)
         if self.chat_lora is not None:
             self.supports_hotwords = False
