@@ -11,6 +11,42 @@ if USE_CTRANSLATE2:
 else:
     import whisper_timestamped as whisper
 
+# Files that faster-whisper reads from the model folder, besides the converted weights:
+# the feature settings (among them the number of mel bins: 128 for the large-v3 family,
+# and 80 when this file is missing) and the tokenizer.
+COPIED_MODEL_FILES = ("preprocessor_config.json", "tokenizer.json")
+
+
+def _model_file(model, filename):
+    """Path of a file of a Hugging Face model (local folder or repository), or None
+    when the model has no such file."""
+    if os.path.isdir(model):
+        path = os.path.join(model, filename)
+        return path if os.path.isfile(path) else None
+    import huggingface_hub
+
+    try:
+        return huggingface_hub.hf_hub_download(model, filename)
+    except huggingface_hub.utils.EntryNotFoundError:
+        return None
+
+
+def _complete_converted_model(model, output_dir):
+    """Add the files of COPIED_MODEL_FILES that a model converted by an older version of
+    the engine lacks (it converted without them, so a large-v3 family model failed with
+    "expected an input with shape (1, 128, 3000)")."""
+    for filename in COPIED_MODEL_FILES:
+        if os.path.isfile(os.path.join(output_dir, filename)):
+            continue
+        try:
+            path = _model_file(model, filename)
+        except Exception as err:  # e.g. offline, and the file is not in the cache
+            logger.warning(f"Could not get {filename} of {model} ({err})")
+            continue
+        if path:
+            logger.info(f"Adding {filename} to {output_dir}")
+            shutil.copy(path, os.path.join(output_dir, filename))
+
 
 def load_whisper_model(model_type_or_file, device="cpu", download_root=None):
     start = time.time()
@@ -132,6 +168,11 @@ def load_whisper_model(model_type_or_file, device="cpu", download_root=None):
                         "--quantization",
                         "float16",
                     ]
+                    # The converter fails on a file the model does not have: copy only
+                    # the ones it has.
+                    copy_files = [f for f in COPIED_MODEL_FILES if _model_file(model_type_or_file, f)]
+                    if copy_files:
+                        cmd += ["--copy_files"] + copy_files
 
                     logger.info(
                         f"Converting {model_type_or_file} to {output_dir} with:\n{' '.join(cmd)}")
@@ -147,6 +188,8 @@ def load_whisper_model(model_type_or_file, device="cpu", download_root=None):
 
                 assert os.path.isdir(
                     output_dir), f"Failed to build {output_dir}"
+            else:
+                _complete_converted_model(model_type_or_file, output_dir)
 
             model_type_or_file = output_dir
 
@@ -195,9 +238,32 @@ def check_torch_installed():
     try:
         import torch
     except ImportError:
-        # Install transformers with torch
-        subprocess.check_call(
-            [sys.executable, "-m", "pip", "install", "transformers[torch]>=4.23"])
+        # Install transformers with torch (needed to convert a model to CTranslate2):
+        # with pip (kept in the Docker image for this), else with uv (environments
+        # created by uv, such as local runs and the tests, have no pip).
+        import importlib.util
+
+        requirement = "transformers[torch]>=4.23"
+        if importlib.util.find_spec("pip") is not None:
+            cmd = [sys.executable, "-m", "pip", "install", requirement]
+        elif shutil.which("uv"):
+            cmd = ["uv", "pip", "install", "--python", sys.executable, requirement]
+        else:
+            raise RuntimeError(
+                "Converting this model needs torch and transformers, and neither pip nor "
+                f"uv is available to install them: install {requirement!r}."
+            )
+        logger.info(f"Installing {requirement} to convert the model: {' '.join(cmd)}")
+        subprocess.check_call(cmd)
+        # As a non-root user (the Docker image runs the engine as one), pip installs in
+        # the user's site-packages, which this process did not put on its import path
+        # at startup when the folder did not exist yet.
+        import site
+
+        user_site = site.getusersitepackages()
+        if os.path.isdir(user_site) and user_site not in sys.path:
+            site.addsitedir(user_site)
+        importlib.invalidate_caches()
 
         # # Re-load ctranslate2
         # import importlib
