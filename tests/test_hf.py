@@ -348,8 +348,21 @@ class TestHfCohere2Transformers:
         assert result["language"] == "fr" and result["words"], f"Unexpected result: {result}"
 
     def test_long_file(self, cohere2_server, chunked_audio):
-        result = transcribe_http(cohere2_server["url"], str(chunked_audio), language="fr", timeout=900)
-        _assert_whole_file(result, CHUNKED_AUDIO_REPEATS)
+        """The whole file is transcribed, with the model's own word timestamps (it
+        cuts the audio into chunks of 35 s itself): one per word of the text, in
+        order, and spread over the whole file."""
+        result = transcribe_http(cohere2_server["url"], str(chunked_audio), language="fr",
+                                 timeout=900, full=True)
+        _assert_whole_file(result["text"], CHUNKED_AUDIO_REPEATS)
+        _assert_continuous_words(result, CHUNKED_AUDIO_REPEATS * 20)
+
+    def test_native_word_timestamps(self, cohere2_server, test_audio_hotel):
+        """Word timestamps from the model itself (NATIVE_WORD_TIMESTAMPS): the first
+        "Bonjour" of the hotel dialogue is said at about 4.4 s."""
+        result = transcribe_http(cohere2_server["url"], str(test_audio_hotel), language="fr", full=True)
+        _assert_continuous_words(result, 20)
+        first = result["words"][0]
+        assert first["word"] == "Bonjour" and 3.5 < first["start"] < 5.0, f"First word: {first}"
 
     def test_rejected_requests(self, cohere2_server, test_audio_bonjour):
         """No hotword mechanism, and a language outside its 14 (HTTP 400)."""
@@ -742,6 +755,19 @@ class TestHfGranitePrompts:
             ["model.safetensors", "model-00001-of-00002.safetensors", "model.safetensors.index.json"]
         ) == []
 
+    def test_words_from_timed_words(self, backends):
+        """The model's timed words, mapped onto the words of the text: a token it did
+        not time gets the end of the previous word (the start of the next one at the
+        beginning)."""
+        from linto_stt.engines.hf.stt.processing.decoding import words_from_timed_words
+
+        words = words_from_timed_words(
+            "Bonjour madame . En quoi ?", [("Bonjour", 0.5, 0.9), ("madame", 1.0, 1.4), ("En", 2.0, 2.1), ("quoi", 2.1, 2.4)])
+        assert [(w["word"], w["start"], w["end"]) for w in words] == [
+            ("Bonjour", 0.5, 0.9), ("madame", 1.0, 1.4), (".", 1.4, 1.4), ("En", 2.0, 2.1), ("quoi", 2.1, 2.4), ("?", 2.4, 2.4)]
+        words = words_from_timed_words("? Oui", [("Oui", 1.0, 1.2)])
+        assert [(w["word"], w["start"], w["end"]) for w in words] == [("?", 1.0, 1.0), ("Oui", 1.0, 1.2)]
+
     def test_hotwords_prompt_and_chunk_length(self, backends, monkeypatch):
         """The backend's keyword format and chunk length are used when it has
         them; else Qwen3-ASR's format and the LONG_FILE_* defaults."""
@@ -832,6 +858,18 @@ def chunked_audio(tmp_path_factory):
     wavio.write(str(path), np.tile(clip.data, (CHUNKED_AUDIO_REPEATS, 1)), clip.rate,
                 sampwidth=clip.sampwidth)
     return path
+
+
+def _assert_continuous_words(result, duration):
+    """One timed word per word of the text, in order (never going back in time),
+    within the audio, and covering it up to its end."""
+    words = result["words"]
+    assert [w["word"] for w in words] == result["text"].split(), "Words do not match the text"
+    starts = [w["start"] for w in words]
+    assert all(w["start"] <= w["end"] for w in words), "A word ends before it starts"
+    assert starts == sorted(starts), "Word times go back"
+    assert words[-1]["end"] <= duration + 0.5, f"Last word after the audio: {words[-1]}"
+    assert words[-1]["end"] > 0.9 * duration, f"Last word long before the end: {words[-1]}"
 
 
 def _assert_whole_file(result, repeats):

@@ -201,7 +201,17 @@ MODEL=Qwen/Qwen3-ASR-1.7B-hf DEVICE=cuda BACKEND=transformers uv run main.py -m 
   It writes in lower case.
 - Cohere Transcribe 2 cuts long audio itself (chunks of 35 s at quiet points,
   rejoined), so the engine sends the whole file. It keeps disfluencies (fillers,
-  repetitions) by default; `TRANSCRIPT_MODE=clean` removes them.
+  repetitions) by default; `TRANSCRIPT_MODE=clean` removes them. It times the words
+  itself, at almost no cost: the engine uses these timestamps instead of the forced
+  aligner (`NATIVE_WORD_TIMESTAMPS=false` to use the aligner); a word it cannot time
+  (e.g. a stand-alone "?") gets the end of the previous word. The other models (Whisper
+  included) have no such timestamps: `NATIVE_WORD_TIMESTAMPS` changes nothing for them,
+  and costs nothing.
+- Cohere Transcribe 2 without any forced aligner: `ALIGNER_MODEL=none
+  ALIGNER_FALLBACK_MODEL=none`. The aligners are otherwise loaded at startup even if
+  unused, so this saves GPU memory (measured with the nano model: a peak of 2.2 GB
+  instead of 5.3 GB) and startup time; the aligners' weights are downloaded at runtime,
+  so the Docker image is the same.
 - ‡ Omnilingual ASR without a language runs in its language-agnostic mode; it
   does not report the language (the engine's language identification does, when on).
 - **Word-level timestamps** (via the forced aligner) work for *every* model.

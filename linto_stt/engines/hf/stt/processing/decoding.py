@@ -8,6 +8,7 @@ from linto_stt.engines.hf.stt import (
     LONG_FILE_CHUNK_LEN,
     LONG_FILE_SETTINGS_FROM_ENV,
     LONG_FILE_THRESHOLD,
+    NATIVE_WORD_TIMESTAMPS,
     logger,
 )
 
@@ -153,7 +154,12 @@ def _transcribe_segment(model, audio, with_word_timestamps, language, prompt):
     forced aligner below.
     """
     start_t = time.time()
-    text, detected = model.asr.transcribe(audio, language=language, prompt=prompt)
+    timed = None
+    if with_word_timestamps and NATIVE_WORD_TIMESTAMPS and getattr(model.asr, "native_word_timestamps", False):
+        # The model's own word timestamps (forced aligner as the fallback).
+        text, detected, timed = model.asr.transcribe_with_words(audio, language=language, prompt=prompt)
+    else:
+        text, detected = model.asr.transcribe(audio, language=language, prompt=prompt)
     # Normalise to an ISO code: a detected language comes back as a full English
     # name ("French"), a forced one is already a code ("fr") -- unify them.
     result_language = normalize_language_code(detected or language)
@@ -161,6 +167,8 @@ def _transcribe_segment(model, audio, with_word_timestamps, language, prompt):
 
     if not with_word_timestamps:
         words = text.split()
+    elif timed is not None:
+        words = words_from_timed_words(text, timed)
     elif text and model.has_aligner:
         words = _align_words(model, audio, text, result_language or language)
     else:
@@ -209,6 +217,33 @@ def _transcribe_long(model, audio, with_word_timestamps, language, prompt,
 
 
 CONFIDENCE = 1.0  # constant confidence (transcript and words), see decode()
+
+
+def words_from_timed_words(text, timed):
+    """The words of `text` (one per whitespace token, as the forced aligner gives
+    them) with the times of `timed`, the (word, start, end) a model gave for the
+    words it could time, in order. A token it did not time (a stand-alone "?", or a
+    word it could not align) gets the end of the previous word (zero duration), or
+    the start of the next one at the beginning: the times stay continuous."""
+    import difflib
+
+    tokens = text.split()
+    times = [None] * len(tokens)
+    matcher = difflib.SequenceMatcher(a=tokens, b=[w for w, _, _ in timed], autojunk=False)
+    for block in matcher.get_matching_blocks():
+        for k in range(block.size):
+            _, start, end = timed[block.b + k]
+            times[block.a + k] = (float(start), float(end))
+    words = []
+    for i, token in enumerate(tokens):
+        if times[i] is None:
+            previous = next((times[j][1] for j in range(i - 1, -1, -1) if times[j]), None)
+            if previous is None:
+                previous = next((times[j][0] for j in range(i + 1, len(tokens)) if times[j]), 0.0)
+            times[i] = (previous, previous)
+        start, end = times[i]
+        words.append({"word": token, "start": start, "end": end, "conf": CONFIDENCE})
+    return words
 
 
 def _align_words(model, audio, text, language):

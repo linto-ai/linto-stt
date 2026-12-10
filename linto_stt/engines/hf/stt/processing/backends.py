@@ -300,6 +300,38 @@ class TransformersASRBackend:
         self.accepted_languages, self.recommended_languages = detect_languages(
             model.name_or_path, processor
         )
+        # The model times the words itself (see transcribe_with_words).
+        self.native_word_timestamps = self._is_cohere_v2
+
+    def transcribe_with_words(self, audio, language=None, prompt=None):
+        """Transcribe one segment with the model's own word timestamps ->
+        (text, detected_language, words), `words` being a list of
+        (word, start, end) in seconds, or None when the model could not time them.
+        Only for the models with native_word_timestamps."""
+        inputs = self.processor.apply_transcription_request(
+            audio, language=language or None, transcript_mode=TRANSCRIPT_MODE
+        )
+        audio_chunk_index = inputs.get("audio_chunk_index")
+        inputs = inputs.to(self.model.device, dtype=self.model.dtype)
+        with torch.inference_mode():
+            outputs = self.model.generate(
+                **inputs, max_new_tokens=MAX_NEW_TOKENS, return_alignment_logits=True
+            )
+        transcripts = self.processor.decode(outputs.sequences, skip_special_tokens=True)
+        # One result per audio (the chunks of long audio are rejoined, with times in
+        # the whole audio): {"text", "chunks": [{"text", "timestamp": (start, end)}],
+        # "unaligned_words", "alignment_error"}. Words it cannot time (e.g. a
+        # stand-alone "?") are not in "chunks".
+        result = self.processor.align_word_timestamps(
+            transcripts, outputs.alignment_logits, inputs["attention_mask"],
+            language=language or None, audio_chunk_index=audio_chunk_index,
+        )[0]
+        text = (result.get("text") or "").strip()
+        if result.get("alignment_error"):
+            logger.warning(f"The model could not time the words ({result['alignment_error']})")
+            return text, language, None
+        words = [(w["text"], w["timestamp"][0], w["timestamp"][1]) for w in result["chunks"]]
+        return text, language, words
 
     def transcribe(self, audio, language=None, prompt=None):
         """Transcribe one 16 kHz mono float32 segment -> (text, detected_language)."""

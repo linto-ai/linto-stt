@@ -59,6 +59,12 @@ ATTN_IMPLEMENTATION = os.environ.get("ATTN_IMPLEMENTATION") or None
 # Transcript style, for the models that have one (Cohere Transcribe 2):
 # "verbatim" keeps the disfluencies (fillers such as "euh", repetitions), "clean"
 # removes them.
+# Word timestamps of the models that produce them (Cohere Transcribe 2), instead of the
+# forced aligner (ALIGNER_MODEL), which stays the fallback. "false": always the aligner.
+NATIVE_WORD_TIMESTAMPS = os.environ.get("NATIVE_WORD_TIMESTAMPS", "true").strip().lower() in (
+    "1", "true", "yes", "on"
+)
+
 TRANSCRIPT_MODE = (os.environ.get("TRANSCRIPT_MODE") or "verbatim").strip().lower()
 if TRANSCRIPT_MODE not in ("verbatim", "clean"):
     raise ValueError(f"Invalid TRANSCRIPT_MODE={TRANSCRIPT_MODE!r}: use 'verbatim' or 'clean'")
