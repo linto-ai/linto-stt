@@ -58,7 +58,7 @@ class LazyLoadedModel:
     (text, detected_language).
 
     The companion forced aligners (for word-level timestamps) are loaded
-    separately: by `warmup()` at startup (on GPU), otherwise on the
+    separately: by `warmup()` at startup (see linto_stt/__init__.py), or on the
     first request that needs them. `aligner_model_name=None` disables alignment
     entirely; `fallback_aligner_model_name` names a second aligner used for the
     requests the primary one does not cover (see `aligner_for`)."""
@@ -245,11 +245,6 @@ try:
         language_identification=LANGUAGE_IDENTIFICATION,
     )
 
-    # Warm up (force the load + one decode) on GPU. On CPU the HTTP server would
-    # freeze during a synchronous load, so defer to first use. (No websocket
-    # mode for this engine: main() refuses it at startup.)
-    if USE_GPU:
-        warmup()
 except Exception as err:
     import traceback
 

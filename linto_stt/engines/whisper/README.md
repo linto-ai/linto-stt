@@ -82,7 +82,7 @@ Mount cache with `-v ~/.cache:/root/.cache` to avoid re-downloads.
 
 ## Whisper Models
 
-The model is downloaded on first transcription and cached. You can specify a model by size name, HuggingFace identifier, or local path.
+The model is downloaded at the first start and cached, and loaded at startup with one warmup transcription (so that no request waits for it). You can specify a model by size name, HuggingFace identifier, or local path.
 
 ### OpenAI Whisper Models
 

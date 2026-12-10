@@ -109,7 +109,7 @@ docker run -p 8080:80 -it --name linto-stt-nemo \
 
 ## NeMo Models
 
-The model is downloaded from HuggingFace to the cache folder and loaded at startup.
+The model is downloaded from HuggingFace to the cache folder and loaded at startup, with one warmup transcription (so that no request waits for it).
 
 | Model                                                                                                | HuggingFace ID                                 | Lang | Punctuation | Architecture      | WER (Common Voice) | RTFx GPU (RTX 4090) | RTFx CPU (16 threads) | VRAM/RAM (GB) |
 | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------- | ---- | ----------- | ----------------- | ------------------ | ------------------- | --------------------- | ------------- |

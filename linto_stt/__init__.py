@@ -34,6 +34,9 @@ def server_factory():
     engine = os.environ.get("STT_ENGINE", 'nemo')
     load_engine_env(engine)
     stt = import_stt_module(engine)
+    # Load the models and transcribe once now, so that no request waits for it. This
+    # runs in each uvicorn worker process (started fresh, not forked afterwards).
+    stt.warmup()
     return http_server(stt.MODEL, stt.USE_GPU, stt.decode, stt.load_wave_buffer, stt.warmup)
 
 
@@ -92,6 +95,7 @@ def run_websocket_server(host, port):
     load_engine_env(engine)
     stt = import_stt_module(engine)
     stt_streaming = import_stt_module(engine, "streaming")
+    stt.warmup()
     ws_server(host, port, stt_streaming.wssDecode, stt.MODEL)
 
 
@@ -130,8 +134,26 @@ def run_celery_server():
         '-n', f'{service_name}_worker@%h',
     ]
 
-    # GPU: use solo pool to avoid CUDA context issues with prefork
+    # Warmup (load the models and transcribe once, so that no task waits for it): in
+    # the process that runs the tasks, never before a fork. A process that forks
+    # after running a model hands the child a model whose threads did not survive
+    # the fork, and the child then hangs on its first task (seen with CTranslate2
+    # on CPU).
     if stt.USE_GPU:
+        # GPU: solo pool (no fork, which also avoids CUDA context issues): the
+        # tasks run in this process.
         worker_args.extend(['--pool=solo'])
+        stt.warmup()
+    else:
+        # CPU: prefork pool: warm up in each worker process, just after the fork.
+        from celery.signals import worker_process_init
+
+        @worker_process_init.connect
+        def _warmup_worker_process(**kwargs):
+            stt.warmup()
+
+        # Celery kills a new worker process that does not report ready within
+        # worker_proc_alive_timeout (4 s by default): the warmup takes longer.
+        app.conf.worker_proc_alive_timeout = 3600
 
     app.worker_main(argv=worker_args)

@@ -93,14 +93,14 @@ With the default settings, the models needed are:
 | `Qwen/Qwen3-ForcedAligner-0.6B-hf` | `ALIGNER_MODEL` | only if chosen as the aligner |
 | `speechbrain/lang-id-voxlingua107-ecapa` | `LANGUAGE_IDENTIFICATION_MODEL` | unless `LANGUAGE_IDENTIFICATION=false` |
 
-On GPU these models are loaded at startup, so a missing one makes the server
-fail at startup rather than at the first request; the last "Loading ..." line of
+These models are loaded at startup, so a missing one makes the server fail at
+startup rather than at the first request; the last "Loading ..." line of
 the log names the model that could not be found.
 
 **1. Mount pre-filled caches.** Fill a Hugging Face cache and a torch cache on a
 machine with internet access, for instance by starting the container once there
-with the same settings and the same mounts (on GPU, the startup loads every model
-listed above; on CPU, models load at the first request, so send one), or with
+with the same settings and the same mounts (the startup loads every model listed
+above), or with
 `hf download <repository>` and a copy of `model.pt` into
 `<torch cache>/hub/checkpoints/`. Then mount both caches and set
 `HF_HUB_OFFLINE=1`, so that nothing tries to reach the Hub:
@@ -470,9 +470,8 @@ against the audio (`ALIGNER_MODEL`).
 - The aligner is a **second model**. It runs **only** when a request asks for
   word timestamps, i.e. HTTP `Accept: application/json` and the Celery task (both
   go through the metadata path). Plain-text requests (`Accept: text/plain`) never
-  run it, so that fast path keeps the best RTF. On GPU the startup warmup
-  preloads it (so no request waits for it to load); otherwise it is loaded on
-  first use.
+  run it, so that fast path keeps the best RTF. The startup warmup preloads it
+  (so no request waits for it to load).
 - **MMS aligner (default).** Meta's MMS forced aligner (torchaudio's `MMS_FA`
   bundle: a 300M wav2vec2 CTC model trained on 1,100+ languages). It is
   language-agnostic: each word is romanised with `uroman` (`Привет` -> `privet`,

@@ -117,11 +117,9 @@ The `hf` engine serves Hugging Face ASR models in `transformers` format (Qwen3-A
 Cohere Transcribe, Whisper, and on the `vllm` backend Voxtral, Granite Speech, ...).
 See the engine README.
 
-When the models are loaded depends on `DEVICE`. On GPU, the engine loads them at startup,
-with one warmup transcription: the ASR model, the language identification model, the forced
-aligner (unless the model times the words itself, as Cohere Transcribe 2) and the fallback
-aligner. So no request waits for a model to load. On CPU, each model is loaded at its first
-use.
+The engine loads its models at startup, with one warmup transcription: the ASR model, the
+language identification model, the forced aligner (unless the model times the words itself,
+as Cohere Transcribe 2) and the fallback aligner. So no request waits for a model to load.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
