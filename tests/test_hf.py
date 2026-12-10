@@ -372,6 +372,110 @@ class TestHfCohere2Transformers:
             transcribe_http(cohere2_server["url"], str(test_audio_bonjour), language="ru")
 
 
+# Cohere's vLLM image for Cohere Transcribe 2 (no vLLM release serves the model), and
+# the checkpoint it serves (the "-vllm" repository of the model tested above).
+COHERE2_VLLM_IMAGE = "vllm/vllm-openai:cohere-asr-v2"
+COHERE2_VLLM_MODEL = COHERE2_MODEL + "-vllm"
+
+
+@pytest.fixture(scope="class")
+def cohere2_vllm_image_server(server_timeout):
+    """Cohere's vLLM image serving Cohere Transcribe 2 nano, in its own container, as
+    the engine's VLLM_SERVER_URL would point to. Run as the host user, with the host's
+    Hugging Face cache. Skipped when the image (27.6 GB) has not been pulled."""
+    import os
+    import socket
+    import subprocess
+    import time
+
+    import requests
+
+    if subprocess.run(["docker", "image", "inspect", COHERE2_VLLM_IMAGE],
+                      capture_output=True).returncode != 0:
+        pytest.skip(f"Docker image {COHERE2_VLLM_IMAGE} not pulled")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    name = f"test_cohere2_vllm_{port}"
+    hf_cache = os.path.expanduser(os.environ.get("HF_HOME", "~/.cache/huggingface"))
+    subprocess.run([
+        "docker", "run", "-d", "--rm", "--name", name, "--gpus", "all", "--ipc", "host",
+        "-p", f"127.0.0.1:{port}:8000", "--user", f"{os.getuid()}:{os.getgid()}",
+        "-e", "HOME=/tmp", "-e", "HF_HOME=/opt/hf_cache", "-v", f"{hf_cache}:/opt/hf_cache",
+        "-e", "VLLM_USE_V2_MODEL_RUNNER=1",
+        COHERE2_VLLM_IMAGE, COHERE2_VLLM_MODEL, "--served-model-name", "cohere",
+        "--trust-remote-code", "--max-num-seqs", "16", "--gpu-memory-utilization", "0.3",
+        "--enforce-eager",
+    ], check=True, capture_output=True)
+    url = f"http://127.0.0.1:{port}"
+    try:
+        deadline = time.time() + server_timeout
+        while True:
+            try:
+                if requests.get(f"{url}/v1/models", timeout=2).ok:
+                    break
+            except requests.RequestException:
+                pass
+            running = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", name],
+                                     capture_output=True, text=True).stdout.strip()
+            if running != "true" or time.time() > deadline:
+                logs = subprocess.run(["docker", "logs", "--tail", "30", name],
+                                      capture_output=True, text=True)
+                pytest.fail(f"Cohere's vLLM server did not start:\n{logs.stdout}{logs.stderr}")
+            time.sleep(3)
+        yield url
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+
+
+@pytest.fixture(scope="class")
+def cohere2_vllm_engine(project_root, server_timeout, cohere2_vllm_image_server):
+    """The engine on the vllm backend, using Cohere's vLLM image (VLLM_SERVER_URL)."""
+    yield from _class_server(project_root, server_timeout, {
+        "MODEL": COHERE2_MODEL, "DEVICE": "cuda", "BACKEND": "vllm",
+        "VLLM_SERVER_URL": cohere2_vllm_image_server,
+    })
+
+
+@pytest.mark.hf
+@pytest.mark.uv
+@pytest.mark.docker
+@pytest.mark.gpu
+@pytest.mark.slow
+@pytest.mark.long
+class TestHfCohere2VllmImage:
+    """Cohere Transcribe 2 on the vllm backend, through a vLLM server started separately
+    (VLLM_SERVER_URL): Cohere's vLLM image, with the "-vllm" checkpoint. The transcript
+    and the model's own word timestamps must be almost those of the transformers
+    backend (same model, other implementation)."""
+
+    def test_same_as_transformers(self, cohere2_vllm_engine, cohere2_server, test_audio_hotel):
+        import difflib
+        import statistics
+
+        vllm = transcribe_http(cohere2_vllm_engine["url"], str(test_audio_hotel), language="fr", full=True)
+        ref = transcribe_http(cohere2_server["url"], str(test_audio_hotel), language="fr", full=True)
+        assert get_expected_regex(str(test_audio_hotel), "fr").search(vllm["text"]), (
+            f"Unexpected transcription: {vllm}"
+        )
+        _assert_continuous_words(vllm, 20)
+        words, ref_words = vllm["text"].lower().split(), ref["text"].lower().split()
+        similarity = difflib.SequenceMatcher(a=ref_words, b=words, autojunk=False).ratio()
+        assert similarity >= 0.9, f"Transcripts differ:\n{ref['text']}\n{vllm['text']}"
+        # Word starts of the words common to both, in order.
+        a = [w["word"].lower() for w in ref["words"]]
+        b = [w["word"].lower() for w in vllm["words"]]
+        shifts = [
+            abs(ref["words"][block.a + k]["start"] - vllm["words"][block.b + k]["start"])
+            for block in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_matching_blocks()
+            for k in range(block.size)
+        ]
+        assert len(shifts) >= 0.9 * len(a), f"Few common timed words: {len(shifts)} of {len(a)}"
+        assert statistics.median(shifts) < 0.1 and max(shifts) < 0.5, (
+            f"Word starts differ: median {statistics.median(shifts):.3f} s, max {max(shifts):.3f} s"
+        )
+
+
 class TestHfPhi4Vllm:
     """Phi-4-multimodal (model type "phi4mm") on the vllm backend: chat endpoint,
     with the speech LoRA adapter of its repository served under the name "speech".

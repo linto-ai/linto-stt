@@ -191,7 +191,9 @@ MODEL=Qwen/Qwen3-ASR-1.7B-hf DEVICE=cuda BACKEND=transformers uv run main.py -m 
   The **†-marked** models run on the **`transformers` backend only** (vLLM does
   not serve them): Omnilingual ASR (Meta's LLM variants converted to transformers,
   transformers >= 5.24), Cohere Transcribe 2 (transformers >= 5.27; its "-vllm"
-  repositories need a dedicated vLLM Docker image, not a vLLM release), and the
+  repositories need a dedicated vLLM Docker image, not a vLLM release: the `vllm`
+  backend can only use such a server started separately, see `VLLM_SERVER_URL`
+  under [Backends](#backends)), and the
   non-autoregressive Granite-Speech, served with the
   code of its repository (`trust_remote_code`, for this model type only). Its card
   asks for flash-attn, which keeps the recordings of a packed batch apart; without
@@ -292,6 +294,19 @@ version that still allows the aligner's transformers). vLLM uses the non-`-hf`
 checkpoint, so an `-hf` `MODEL` is mapped to its non-`-hf` id automatically. The
 serve backend also reads `VLLM_SERVE_HOST` / `VLLM_SERVE_PORT` and
 `VLLM_SERVE_EXTRA_ARGS` (see [ENV.md](https://github.com/linto-ai/linto-stt/blob/master/ENV.md)).
+
+**A vLLM server started separately.** With `VLLM_SERVER_URL` (e.g.
+`http://vllm:8000`), the `vllm` backend uses a vLLM server that runs elsewhere
+(another container, another machine) instead of starting its own: the engine
+waits for it to answer, then sends its requests to the model it serves.
+`MODEL` still names the model on Hugging Face: the engine reads its processor
+(languages, hotwords, language given or detected), not its weights. The
+settings of the managed server (memory, port, extra arguments) do not apply:
+they belong to the command line of that server. The engine itself then needs no
+vLLM and no GPU for transcription (language identification still runs in the
+worker). This also gives access to models that the pinned vLLM release does not
+serve, such as Cohere Transcribe 2 through a server that serves it, whose own
+word timestamps the engine then uses.
 
 ### GPU memory of the vllm backend
 

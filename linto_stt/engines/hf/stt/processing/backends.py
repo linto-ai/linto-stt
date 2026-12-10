@@ -112,6 +112,10 @@ VLLM_SERVE_STARTUP_TIMEOUT = int(os.environ.get("VLLM_SERVE_STARTUP_TIMEOUT", "9
 VLLM_SERVE_REQUEST_TIMEOUT = int(os.environ.get("VLLM_SERVE_REQUEST_TIMEOUT", "600"))
 # Extra raw args appended verbatim to the `vllm serve` command line.
 VLLM_SERVE_EXTRA_ARGS = os.environ.get("VLLM_SERVE_EXTRA_ARGS", "").split()
+# URL of a vLLM server started separately (e.g. http://cohere-asr:8000): the engine
+# uses it instead of starting its own `vllm serve`, and the VLLM_SERVE_* and memory
+# settings above do not apply (they belong to that server's own command line).
+VLLM_SERVER_URL = os.environ.get("VLLM_SERVER_URL", "").strip().rstrip("/") or None
 
 
 def _model_derived_max_len(model_name):
@@ -580,8 +584,12 @@ class VllmServeBackend:
     for every vLLM-servable ASR family, including encoder-decoder models such as
     Cohere. vLLM chunks long audio server-side, so the engine does not re-chunk.
 
-    GPU only. Word timestamps still come from the transformers forced aligner.
-    Per-request capabilities (hotwords / language) are detected from the HF
+    With VLLM_SERVER_URL, it uses a vLLM server started separately instead (e.g.
+    Cohere's vLLM image for Cohere Transcribe 2), and starts nothing.
+
+    GPU only (unless the server is separate). Word timestamps come from the forced
+    aligner, except for models that time the words themselves (Cohere Transcribe 2,
+    see transcribe_with_words). Per-request capabilities (hotwords / language) are detected from the HF
     processor, as for the transformers backend, and passed through as the OpenAI
     ``prompt`` (context/hotwords) and ``language`` (forced language) fields.
     """
@@ -593,7 +601,8 @@ class VllmServeBackend:
     # those the engine cuts long files itself (LONG_FILE_THRESHOLD /
     # LONG_FILE_CHUNK_LEN), like on the transformers backend.
     # Model types that no vLLM release serves (Cohere Transcribe 2: only a dedicated
-    # vLLM Docker image does, with another checkpoint, the "-vllm" repository).
+    # vLLM Docker image does, with another checkpoint, the "-vllm" repository): only
+    # through a server started separately (VLLM_SERVER_URL).
     MODEL_TYPES_NOT_SERVED_BY_VLLM = frozenset({"cohere_asr_v2"})
     MODEL_TYPES_NOT_WINDOWED_BY_VLLM = frozenset({"voxtral"})
     # Granite Speech: transcribed through the chat endpoint (see GranitePrompts),
@@ -620,7 +629,7 @@ class VllmServeBackend:
     CHAT_LORA_NAME = "speech"  # name the adapter is served under
 
     def __init__(self, model_name, device, dtype="bfloat16", **kwargs):
-        if "cuda" not in str(device):
+        if "cuda" not in str(device) and not VLLM_SERVER_URL:
             raise RuntimeError(
                 "The vLLM backend requires a CUDA device (set DEVICE=cuda)."
             )
@@ -630,11 +639,16 @@ class VllmServeBackend:
         self.served_model = model_name.removesuffix("-hf")
 
         model_type = _model_type(model_name)
-        if model_type in self.MODEL_TYPES_NOT_SERVED_BY_VLLM:
+        if model_type in self.MODEL_TYPES_NOT_SERVED_BY_VLLM and not VLLM_SERVER_URL:
             raise RuntimeError(
                 f"vLLM does not serve {model_name} (model type {model_type!r}); use "
-                "BACKEND=transformers."
+                "BACKEND=transformers, or a vLLM server that serves it (VLLM_SERVER_URL)."
             )
+        # Cohere Transcribe 2: optional language (the model then identifies it, but
+        # does not report it), no hotwords, a transcript mode, and its own word
+        # timestamps (see transcribe_with_words).
+        self._is_cohere_v2 = model_type == "cohere_asr_v2"
+        self.native_word_timestamps = self._is_cohere_v2
         self.chat_lora = self.CHAT_LORA_MODELS.get(model_type)
         if self.chat_lora is not None:
             self.supports_hotwords = False
@@ -655,6 +669,9 @@ class VllmServeBackend:
             self.accepted_languages, self.recommended_languages = detect_languages(
                 model_name, processor
             )
+        if self._is_cohere_v2:
+            self.supports_language_auto = True
+            self.supports_hotwords = False
         self.handles_long_audio = model_type not in self.MODEL_TYPES_NOT_WINDOWED_BY_VLLM
         self.granite = GranitePrompts(model_name) if model_type == "granite_speech" else None
         if self.granite is not None:
@@ -672,8 +689,15 @@ class VllmServeBackend:
             self.handles_long_audio = False
             self.forces_identified_language = False
 
-        # Model files vLLM would wrongly load: serve a folder without them.
         self._model_folder = None
+        self._proc = None
+        self._log = None
+        if VLLM_SERVER_URL:
+            self.base_url = VLLM_SERVER_URL
+            self.served_model = self._external_served_model()
+            logger.info(f"Using the vLLM server on {self.base_url} (model {self.served_model})")
+            return
+        # Model files vLLM would wrongly load: serve a folder without them.
         extra = _extra_weight_files(_model_files(model_name))
         if extra:
             self._model_folder = self._folder_without(model_name, extra)
@@ -681,9 +705,39 @@ class VllmServeBackend:
         self.host = VLLM_SERVE_HOST
         self.port = VLLM_SERVE_PORT
         self.base_url = f"http://{self.host}:{self.port}"
-        self._proc = None
-        self._log = None
         self._start_server(dtype)
+
+    def _external_served_model(self):
+        """Name of the model served by the server at VLLM_SERVER_URL (waiting up to
+        VLLM_SERVE_STARTUP_TIMEOUT for it to answer, as it may still be loading): its
+        only model, or the one named like MODEL."""
+        import time
+
+        import requests
+
+        deadline = time.time() + VLLM_SERVE_STARTUP_TIMEOUT
+        while True:
+            try:
+                resp = requests.get(f"{self.base_url}/v1/models", timeout=5)
+                if resp.ok:
+                    break
+            except requests.RequestException:
+                pass
+            if time.time() >= deadline:
+                raise RuntimeError(
+                    f"The vLLM server at VLLM_SERVER_URL={self.base_url} did not answer "
+                    f"within {VLLM_SERVE_STARTUP_TIMEOUT}s."
+                )
+            time.sleep(2)
+        served = [m["id"] for m in resp.json().get("data", [])]
+        if len(served) == 1:
+            return served[0]
+        if self.served_model in served:
+            return self.served_model
+        raise RuntimeError(
+            f"The vLLM server at {self.base_url} serves {served}: expected a single model, "
+            f"or one named {self.served_model!r}."
+        )
 
     def _build_command(self, dtype):
         import shutil
@@ -900,9 +954,7 @@ class VllmServeBackend:
             return self._transcribe_chat(audio, self.CHAT_LORA_NAME, self.chat_lora["prompt"]), language
         buf = self._wav(audio)
 
-        data = {"model": self.served_model, "temperature": "0", "response_format": "json"}
-        if language:
-            data["language"] = language
+        data = self._transcription_fields(language)
         if prompt:
             # Qwen3-ASR uses the OpenAI `prompt` field as its context/hotwords
             # prompt; models without a prompt mechanism ignore it (hotwords are
@@ -925,6 +977,42 @@ class VllmServeBackend:
         # report the forced one when given, else None (word timestamps and the
         # response language fall back accordingly).
         return text, language
+
+    def _transcription_fields(self, language, response_format="json"):
+        """Form fields of a /v1/audio/transcriptions request (but the prompt)."""
+        data = {"model": self.served_model, "temperature": "0", "response_format": response_format}
+        if language:
+            data["language"] = language
+        if self._is_cohere_v2:
+            data["transcript_mode"] = TRANSCRIPT_MODE
+        return data
+
+    def transcribe_with_words(self, audio, language=None, prompt=None):
+        """Transcribe one segment with the model's own word timestamps (OpenAI
+        verbose_json, word granularity) -> (text, language, words), `words` being a
+        list of (word, start, end) in seconds, or None when the server gave none.
+        Only for the models with native_word_timestamps."""
+        import requests
+
+        data = self._transcription_fields(language, response_format="verbose_json")
+        data["timestamp_granularities[]"] = "word"
+        resp = requests.post(
+            f"{self.base_url}/v1/audio/transcriptions",
+            data=data,
+            files={"file": ("audio.wav", self._wav(audio), "audio/wav")},
+            timeout=VLLM_SERVE_REQUEST_TIMEOUT,
+        )
+        if not resp.ok:
+            raise RuntimeError(
+                f"vLLM transcription failed (HTTP {resp.status_code}): {resp.text[:500]}"
+            )
+        result = resp.json()
+        text = (result.get("text") or "").strip()
+        words = result.get("words")
+        if text and not words:
+            logger.warning("The vLLM server gave no word timestamps")
+            return text, language, None
+        return text, language, [(w["word"], w["start"], w["end"]) for w in words or []]
 
     def _transcribe_chat(self, audio, model, text):
         """Transcription through the chat endpoint: the audio, then the text of the
