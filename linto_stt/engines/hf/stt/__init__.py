@@ -106,26 +106,26 @@ if LANGUAGE_IDENTIFICATION_LANGUAGES not in ("documented", "supported"):
         "use 'documented' or 'supported'"
     )
 
-# Companion forced aligner used to produce word-level timestamps: a
-# Qwen3-ForcedAligner checkpoint, or "mms" (Meta's language-agnostic MMS CTC
-# aligner, see processing/aligners.py). It is only loaded and run when a request
-# asks for metadata (word timestamps); plain-text requests never touch it, so it
-# adds no cost to the fast path. Set ALIGNER_MODEL empty / "none" to disable
-# alignment (the `words` list is then returned empty for metadata requests).
-# ALIGNER_FALLBACK_MODEL names a second aligner (loaded at startup with the
-# primary one), used for the requests the primary one does not cover (a language
-# outside its set, audio over its duration limit): "mms" by default behind the
-# Qwen aligner; "none" to always use the primary aligner.
+# Companion forced aligner used to produce word-level timestamps: "mms" (Meta's
+# language-agnostic MMS CTC aligner, the default), or a Qwen3-ForcedAligner
+# checkpoint (see processing/aligners.py). The MMS aligner is the default because
+# it makes far fewer gross errors on meetings (benchmark/README.md: words off by
+# more than 0.5 s, and words left without duration), for any language and length.
+# It is only loaded and run when a request asks for metadata (word timestamps);
+# plain-text requests never touch it, so it adds no cost to the fast path. Set
+# ALIGNER_MODEL empty / "none" to disable alignment (the `words` list is then
+# returned empty for metadata requests). ALIGNER_FALLBACK_MODEL names an optional
+# second aligner (none by default), used for the requests the primary one does
+# not cover (a language outside its set, audio over its duration limit): useful
+# only behind the Qwen aligner.
 
 
 def _optional_model(name):
     return None if name.strip().lower() in ("", "none", "false", "0") else name
 
 
-ALIGNER_MODEL = _optional_model(
-    os.environ.get("ALIGNER_MODEL", "Qwen/Qwen3-ForcedAligner-0.6B-hf")
-)
-ALIGNER_FALLBACK_MODEL = _optional_model(os.environ.get("ALIGNER_FALLBACK_MODEL", "mms"))
+ALIGNER_MODEL = _optional_model(os.environ.get("ALIGNER_MODEL", "mms"))
+ALIGNER_FALLBACK_MODEL = _optional_model(os.environ.get("ALIGNER_FALLBACK_MODEL", "none"))
 
 
 def set_num_threads(n):

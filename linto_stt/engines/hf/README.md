@@ -89,8 +89,8 @@ With the default settings, the models needed are:
 |---|---|---|
 | The ASR model, e.g. `Qwen/Qwen3-ASR-1.7B-hf` | `MODEL` | always |
 | Its vLLM checkpoint, e.g. `Qwen/Qwen3-ASR-1.7B` | (`MODEL` without `-hf`) | `vllm` backend, Qwen3-ASR only (vLLM serves the non-`-hf` checkpoint) |
-| `Qwen/Qwen3-ForcedAligner-0.6B-hf` | `ALIGNER_MODEL` | word timestamps (unless `ALIGNER_MODEL=none` or `mms`) |
-| MMS aligner, `model.pt` (1.2 GB) from `https://dl.fbaipublicfiles.com/mms/torchaudio/ctc_alignment_mling_uroman/model.pt` | `ALIGNER_FALLBACK_MODEL` (or `ALIGNER_MODEL=mms`) | unless `ALIGNER_FALLBACK_MODEL=none`; not on Hugging Face: torchaudio keeps it in the torch hub cache, `$TORCH_HOME/hub/checkpoints/model.pt` |
+| MMS aligner, `model.pt` (1.2 GB) from `https://dl.fbaipublicfiles.com/mms/torchaudio/ctc_alignment_mling_uroman/model.pt` | `ALIGNER_MODEL` | word timestamps (unless `ALIGNER_MODEL=none`); not on Hugging Face: torchaudio keeps it in the torch hub cache, `$TORCH_HOME/hub/checkpoints/model.pt` |
+| `Qwen/Qwen3-ForcedAligner-0.6B-hf` | `ALIGNER_MODEL` | only if chosen as the aligner |
 | `speechbrain/lang-id-voxlingua107-ecapa` | `LANGUAGE_IDENTIFICATION_MODEL` | unless `LANGUAGE_IDENTIFICATION=false` |
 
 On GPU these models are loaded at startup, so a missing one makes the server
@@ -130,7 +130,6 @@ docker run -p 8080:80 --rm \
   -e DEVICE=cuda --gpus all --shm-size=2g \
   -v /path/to/models:/models:ro \
   -e MODEL=/models/Qwen/Qwen3-ASR-1.7B-hf \
-  -e ALIGNER_MODEL=/models/Qwen/Qwen3-ForcedAligner-0.6B-hf \
   -e LANGUAGE_IDENTIFICATION_MODEL=/models/speechbrain/lang-id-voxlingua107-ecapa \
   -v /path/to/torch_cache:/opt/torch_cache -e TORCH_HOME=/opt/torch_cache \
   -e HF_HUB_OFFLINE=1 \
@@ -139,9 +138,8 @@ docker run -p 8080:80 --rm \
 ```
 
 Here `/path/to/models` holds `Qwen/Qwen3-ASR-1.7B-hf`, `Qwen/Qwen3-ASR-1.7B` (for
-the `vllm` backend), `Qwen/Qwen3-ForcedAligner-0.6B-hf` and
-`speechbrain/lang-id-voxlingua107-ecapa`, and the torch cache holds
-`hub/checkpoints/model.pt` (MMS). Mounting the caches outside the container
+the `vllm` backend) and `speechbrain/lang-id-voxlingua107-ecapa`, and the torch
+cache holds `hub/checkpoints/model.pt` (the MMS aligner). Mounting the caches outside the container
 user's home (`/opt/...` here) avoids the entrypoint's ownership change on them;
 `USER_ID` / `GROUP_ID` let the container user read them.
 
@@ -207,11 +205,10 @@ MODEL=Qwen/Qwen3-ASR-1.7B-hf DEVICE=cuda BACKEND=transformers uv run main.py -m 
   (e.g. a stand-alone "?") gets the end of the previous word. The other models (Whisper
   included) have no such timestamps: `NATIVE_WORD_TIMESTAMPS` changes nothing for them,
   and costs nothing.
-- Cohere Transcribe 2 without any forced aligner: `ALIGNER_MODEL=none
-  ALIGNER_FALLBACK_MODEL=none`. The aligners are otherwise loaded at startup even if
-  unused, so this saves GPU memory (measured with the nano model: a peak of 2.2 GB
-  instead of 5.3 GB) and startup time; the aligners' weights are downloaded at runtime,
-  so the Docker image is the same.
+- With Cohere Transcribe 2, the forced aligner is never loaded with the default
+  settings: it would only be, on first need, if the model could not time the words
+  of a request (not seen so far). `ALIGNER_MODEL=none` removes even that
+  possibility; such a request would then get an empty `words` list.
 - ‡ Omnilingual ASR without a language runs in its language-agnostic mode; it
   does not report the language (the engine's language identification does, when on).
 - **Word-level timestamps** (via the forced aligner) work for *every* model.
@@ -420,15 +417,10 @@ The choice of ECAPA and its accuracy (98.7% correct on VoxLingua107's
 development set restricted to Qwen3-ASR's 30 languages, against 94.3% among
 all 107) come from a benchmark in this repository (`benchmark/lid/README.md`).
 
-Note: the forced aligner used for **word timestamps**
-([`Qwen3-ForcedAligner-0.6B-hf`](https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B-hf))
-covers only 11 languages (`zh, en, yue, fr, de, it, ja, ko, pt, ru, es`).
-For the other languages the aligner is still run, without a language hint (the
-hint only drives how the transcript is split into words; the model itself is
-language-agnostic), with a warning in the logs: timestamps are produced for every
-language, but their accuracy is only validated by Qwen for the 11 above. For a
-language-agnostic aligner see `ALIGNER_MODEL=mms` / `ALIGNER_FALLBACK_MODEL=mms`
-in the [Word timestamps](#word-timestamps) section.
+Note: the default forced aligner used for **word timestamps** (MMS) covers every
+language. The optional Qwen aligner (`ALIGNER_MODEL=Qwen/Qwen3-ForcedAligner-0.6B-hf`)
+is tuned for 11 languages only (`zh, en, yue, fr, de, it, ja, ko, pt, ru, es`); see
+the [Word timestamps](#word-timestamps) section.
 
 ### Hotwords
 
@@ -471,40 +463,43 @@ of the "Preferred prompt by task" table of their model card, read from the card
 
 ### Word timestamps
 
-Qwen3-ASR has no native word timestamps, so they are produced by a companion
-forced-alignment model, [`Qwen3-ForcedAligner-0.6B-hf`](https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B-hf)
-(`ALIGNER_MODEL`), which aligns the transcript against the audio.
+Word timestamps come from the model itself when it has them (Cohere Transcribe 2,
+see above), else from a companion **forced aligner**, which times the transcript
+against the audio (`ALIGNER_MODEL`).
 
 - The aligner is a **second model**. It runs **only** when a request asks for
   word timestamps, i.e. HTTP `Accept: application/json` and the Celery task (both
   go through the metadata path). Plain-text requests (`Accept: text/plain`) never
   run it, so that fast path keeps the best RTF. On GPU the startup warmup
-  preloads it, and the fallback aligner below (so no request waits for an
-  aligner to load); otherwise they are loaded on first use.
+  preloads it (so no request waits for it to load); otherwise it is loaded on
+  first use.
+- **MMS aligner (default).** Meta's MMS forced aligner (torchaudio's `MMS_FA`
+  bundle: a 300M wav2vec2 CTC model trained on 1,100+ languages). It is
+  language-agnostic: each word is romanised with `uroman` (`Привет` -> `privet`,
+  `ça` -> `sa`) and aligned character by character, so it covers every language
+  the ASR models can output, and any duration (it works on 30 s windows). Tokens
+  that romanise to nothing (digits, times such as `06:30`, symbols) cannot be
+  aligned and get a zero-width stamp at the previous word's end. The end of a
+  word followed by a long pause may stretch into the silence (a CTC aligner
+  trait). Its 1.2 GB float32 weights are fetched by torchaudio into the torch hub
+  cache (`TORCH_HOME`), not the Hugging Face cache.
+- **Qwen aligner (optional).** `ALIGNER_MODEL=Qwen/Qwen3-ForcedAligner-0.6B-hf`
+  selects the [Qwen3-ForcedAligner](https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B-hf),
+  more precise on most word starts, but with many more words far off or without
+  duration on meetings, more and more as the audio gets longer; it is tuned for 11
+  languages (others are aligned without a language hint, accuracy not validated)
+  and limited to 5 minutes of audio. It was the default before; measured on the
+  SUMM-RE French meetings (all speakers mixed, as production receives a meeting,
+  reference transcripts): word starts off by more than 0.5 s, Qwen 13% (30 s
+  segments) to 22% (300 s), MMS 6%, Cohere Transcribe 2's own timestamps 3%;
+  words left without duration, Qwen about 20%, MMS and Cohere Transcribe 2 none.
+- **Fallback.** `ALIGNER_FALLBACK_MODEL` (none by default) names a second aligner
+  for the requests the first one does not cover: only useful behind the Qwen
+  aligner (`ALIGNER_FALLBACK_MODEL=mms`, for the other languages and files over
+  5 minutes; the timestamps then come from one aligner or the other depending on
+  the request).
 - Set `ALIGNER_MODEL=` (empty) or `ALIGNER_MODEL=none` to disable alignment; the
   `words` field is then returned empty for metadata requests.
-- **MMS aligner.** `ALIGNER_MODEL=mms` selects Meta's MMS forced aligner instead
-  (torchaudio's `MMS_FA` bundle: a 300M wav2vec2 CTC model trained on 1,100+
-  languages). It is language-agnostic: each word is romanised with `uroman`
-  (`Привет` -> `privet`, `ça` -> `sa`) and aligned character by character, so
-  it covers every language the ASR models can output. Tokens that romanise to
-  nothing (digits, times such as `06:30`, symbols) cannot be aligned and get a
-  zero-width stamp at the previous word's end. Word starts are reliable; the
-  end of a word followed by a long pause may stretch into the silence (a CTC
-  aligner trait). Its 1.2 GB float32 weights are
-  fetched by torchaudio into the torch hub cache (`TORCH_HOME`), not the
-  Hugging Face cache.
-- **Fallback (default).** `ALIGNER_FALLBACK_MODEL` (default `mms`) keeps the
-  Qwen aligner for the requests it covers (its 11 tuned languages, audio up to
-  its documented 5-minute limit) and routes the others to MMS: another language
-  (forced or detected), or a file longer than 5 minutes (on the `vllm` backend
-  the whole file is aligned in one pass; MMS has no duration limit). The
-  fallback is loaded at startup with the primary aligner (on GPU), so the
-  worker's GPU memory does not grow later; the first start downloads its
-  1.2 GB unless the torch hub cache is already populated (the Docker
-  `~/.cache` mount covers it). Set `ALIGNER_FALLBACK_MODEL=none` to always use
-  the primary aligner (long audio is then still aligned with it, with a warning
-  in the logs).
 
 ## Notes and Limitations
 

@@ -1161,10 +1161,8 @@ class TestHfAligners:
         timestamps for the others (the language is only a word-splitting hint)."""
         import logging
 
-        from linto_stt.engines.hf.stt import ALIGNER_MODEL
-
         aligners, audio = engine
-        aligner = aligners.load_aligner(ALIGNER_MODEL, device="cpu", dtype="float32")
+        aligner = aligners.load_aligner("Qwen/Qwen3-ForcedAligner-0.6B-hf", device="cpu", dtype="float32")
         assert aligner.covers("fr") and not aligner.covers("nl")
 
         with caplog.at_level(logging.WARNING):
