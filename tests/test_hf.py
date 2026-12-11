@@ -599,6 +599,37 @@ class TestHfCapabilityGuards:
                               supports_language_auto=caps.get("language_auto", False))
         return SimpleNamespace(asr=asr, language_identifier=None)
 
+    def test_identified_language_not_forced(self, decode, monkeypatch):
+        """A model that must not be given an identified language (Omnilingual ASR,
+        Granite Speech): the model gets none, the forced aligner and the response
+        get the identified one."""
+        from types import SimpleNamespace
+
+        import numpy as np
+
+        from linto_stt.engines.hf.stt.processing import decoding
+
+        monkeypatch.setattr(decoding, "identify_language", lambda *a, **k: "fr")
+        seen = {}
+
+        def transcribe(audio, language=None, prompt=None):
+            seen["model"] = language
+            return "bonjour", None
+
+        def align(audio, text, language=None):
+            seen["aligner"] = language
+            return [{"word": "bonjour", "start": 0.0, "end": 0.5}]
+
+        asr = SimpleNamespace(supports_hotwords=False, supports_language_spec=True,
+                              supports_language_auto=True, forces_identified_language=False,
+                              transcribe=transcribe)
+        aligner = SimpleNamespace(name="stub", align=align)
+        model = SimpleNamespace(asr=asr, language_identifier=object(), has_aligner=True,
+                                aligner_for=lambda language, duration=None: aligner)
+        result = decode(np.zeros(16000, dtype=np.float32), model, True, language=None)
+        assert seen == {"model": None, "aligner": "fr"}, seen
+        assert result["language"] == "fr", result
+
     def test_hotwords_rejected(self, decode):
         """No hotword mechanism (Cohere) -> a request with hotwords is rejected."""
         import numpy as np

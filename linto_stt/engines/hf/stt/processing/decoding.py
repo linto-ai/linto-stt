@@ -108,7 +108,9 @@ def decode(audio, model, with_word_timestamps, language=None, hotwords=None):
             )
         asr_language = None  # identified: returned, but not passed to the model
     elif identified and not getattr(asr, "forces_identified_language", True):
-        asr_language = None  # Granite Speech translates when the language is wrong
+        # Granite Speech translates when the language is wrong; Omnilingual ASR
+        # transcribes worse with a wrong one, and no better with the right one.
+        asr_language = None
     prompt = _hotwords_prompt(hotwords, asr)
 
     duration = len(audio) / SAMPLE_RATE
@@ -120,7 +122,7 @@ def decode(audio, model, with_word_timestamps, language=None, hotwords=None):
     # models vLLM does not window (Voxtral).
     if duration <= threshold or getattr(asr, "handles_long_audio", False):
         text, words, result_language = _transcribe_segment(
-            model, audio, with_word_timestamps, asr_language, prompt
+            model, audio, with_word_timestamps, asr_language, prompt, language
         )
     else:
         logger.info(
@@ -128,7 +130,7 @@ def decode(audio, model, with_word_timestamps, language=None, hotwords=None):
             f"{chunk_len}s chunks"
         )
         text, words, result_language = _transcribe_long(
-            model, audio, with_word_timestamps, asr_language, prompt, chunk_len
+            model, audio, with_word_timestamps, asr_language, prompt, chunk_len, language
         )
     if identified:
         result_language = language
@@ -146,11 +148,14 @@ def decode(audio, model, with_word_timestamps, language=None, hotwords=None):
     }
 
 
-def _transcribe_segment(model, audio, with_word_timestamps, language, prompt):
+def _transcribe_segment(model, audio, with_word_timestamps, language, prompt,
+                        aligner_language=None):
     """Transcribe a single audio segment (short enough for one model pass).
 
     Returns (text, words, result_language). `language` is an ISO code or None,
-    `prompt` the already-built context prompt (or None). The ASR step runs on the
+    `prompt` the already-built context prompt (or None). `aligner_language`: the
+    language for the forced aligner when it is not given to the model (an
+    identified language, see forces_identified_language). The ASR step runs on the
     selected backend (`model.asr`); word timestamps always use the transformers
     forced aligner below.
     """
@@ -171,7 +176,7 @@ def _transcribe_segment(model, audio, with_word_timestamps, language, prompt):
     elif timed is not None:
         words = words_from_timed_words(text, timed)
     elif text and model.has_aligner:
-        words = _align_words(model, audio, text, result_language or language)
+        words = _align_words(model, audio, text, result_language or language or aligner_language)
     else:
         # Metadata requested but alignment is disabled or there is no text.
         words = []
@@ -180,7 +185,7 @@ def _transcribe_segment(model, audio, with_word_timestamps, language, prompt):
 
 
 def _transcribe_long(model, audio, with_word_timestamps, language, prompt,
-                     chunk_len=LONG_FILE_CHUNK_LEN):
+                     chunk_len=LONG_FILE_CHUNK_LEN, aligner_language=None):
     """Transcribe long audio in consecutive non-overlapping chunks and merge.
 
     Chunks are cut at fixed boundaries (no overlap), so the concatenated words
@@ -195,7 +200,7 @@ def _transcribe_long(model, audio, with_word_timestamps, language, prompt,
     for start in range(0, len(audio), chunk_samples):
         segment = audio[start : start + chunk_samples]
         seg_text, seg_words, seg_language = _transcribe_segment(
-            model, segment, with_word_timestamps, language, prompt
+            model, segment, with_word_timestamps, language, prompt, aligner_language
         )
         if seg_text:
             texts.append(seg_text)

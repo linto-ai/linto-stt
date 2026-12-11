@@ -215,7 +215,9 @@ the `transformers` backend, another model is refused at startup with a clear err
   of a request (not seen so far). `ALIGNER_MODEL=none` removes even that
   possibility; such a request would then get an empty `words` list.
 - ‡ Omnilingual ASR without a language runs in its language-agnostic mode; it
-  does not report the language (the engine's language identification does, when on).
+  does not report the language (the engine's language identification does, when on,
+  without giving it to the model: on French meetings, the right language changed
+  nothing, and a wrong one damaged the transcript).
   It takes audio shorter than 40 s only (50 audio tokens per second in a context of
   8,192): the engine cuts longer files into chunks of 40 s, unless
   `LONG_FILE_THRESHOLD` or `LONG_FILE_CHUNK_LEN` is set.

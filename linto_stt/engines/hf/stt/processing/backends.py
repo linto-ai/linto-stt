@@ -304,6 +304,10 @@ class TransformersASRBackend:
             # 50 audio tokens per second in a context of 8192: Meta accepts audio
             # shorter than 40 s only (README of facebookresearch/omnilingual-asr).
             self.long_file_chunk_len = self.OMNIASR_CHUNK_LEN
+            # An identified language is returned, but not given to the model: on
+            # French meetings, the right language changed nothing compared with its
+            # language-agnostic mode, and a wrong one damaged the transcript.
+            self.forces_identified_language = False
         caps = detect_capabilities(processor)
         self.supports_hotwords = caps["hotwords"]
         self.supports_language_spec = caps["language_spec"]
