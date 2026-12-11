@@ -24,6 +24,12 @@ from linto_stt.engines.hf.stt import MAX_NEW_TOKENS, TRANSCRIPT_MODE, logger
 from .languages import detect_languages
 from .utils import SAMPLE_RATE
 
+# Model types transcribed through their processor's apply_transcription_request (audio
+# LLMs) on the transformers backend. Other processors have that method too (Voxtral,
+# Canary, GLM-ASR...), but each with its own prompt and output format: they are refused
+# at load instead of being decoded wrongly (Cohere Transcribe 2 has its own path).
+TRANSCRIPTION_REQUEST_MODEL_TYPES = frozenset({"qwen3_asr", "omniasr"})
+
 
 def detect_capabilities(processor):
     """Detect a model's ASR capabilities from its *processor's* transcription
@@ -285,7 +291,7 @@ class TransformersASRBackend:
         # (language optional, transcript mode) and its own reassembly of the chunks
         # of long audio (cut at 35 s at quiet points by its processor).
         self._is_cohere_v2 = model_type == "cohere_asr_v2"
-        self._uses_request = hasattr(processor, "apply_transcription_request") and not self._is_cohere_v2
+        self._uses_request = model_type in TRANSCRIPTION_REQUEST_MODEL_TYPES
         self._is_qwen = self._uses_request and model_type == "qwen3_asr"
         self._is_whisper = _is_whisper_processor(processor)
         # Non-autoregressive Granite Speech (remote code): processor(audios) ->

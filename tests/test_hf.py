@@ -544,6 +544,36 @@ class TestHfGraniteNarTransformers:
 
 @pytest.mark.hf
 @pytest.mark.uv
+class TestHfUnsupportedModels:
+    """On the transformers backend, only the listed model types go through their
+    processor's apply_transcription_request (Qwen3-ASR, Omnilingual ASR): another
+    model whose processor has it (Voxtral, Canary, GLM-ASR...) is refused at load,
+    with a clear error, instead of being decoded wrongly. Checked with a stub config
+    and processor: nothing is downloaded."""
+
+    def test_refused_at_load(self, monkeypatch):
+        from types import SimpleNamespace
+
+        pytest.importorskip("transformers")
+        import transformers
+
+        from linto_stt.engines.hf.stt.processing import load_model
+
+        class Processor:
+            def apply_transcription_request(self, audio, language=None):
+                pass
+
+        monkeypatch.setattr(load_model, "_raw_model_type", lambda name: "voxtral")
+        monkeypatch.setattr(transformers.AutoConfig, "from_pretrained",
+                            lambda *a, **k: SimpleNamespace(model_type="voxtral"))
+        monkeypatch.setattr(transformers.AutoProcessor, "from_pretrained",
+                            lambda *a, **k: Processor())
+        with pytest.raises(ValueError, match="not supported on the transformers backend"):
+            load_model.load_asr_model("mistralai/Voxtral-Mini-3B-2507", "cpu")
+
+
+@pytest.mark.hf
+@pytest.mark.uv
 class TestHfCapabilityGuards:
     """`decode` rejects, before any decoding, a request the model cannot serve
     (capabilities detected from the processor, e.g. Cohere: a required language

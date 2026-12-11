@@ -161,8 +161,9 @@ MODEL=Qwen/Qwen3-ASR-1.7B-hf DEVICE=cuda BACKEND=transformers uv run main.py -m 
 
 ## Supported models
 
-`MODEL` is any transformers-native ASR checkpoint; the family is detected from its
-`model_type`.
+`MODEL` is a checkpoint of one of the families below (a local folder, or a Hugging
+Face id other than those listed); the family is detected from its `model_type`. On
+the `transformers` backend, another model is refused at startup with a clear error.
 
 | Model (`model_type`) | `MODEL` id(s) | Auto language detect | Force language | Hotwords |
 |---|---|:---:|:---:|:---:|

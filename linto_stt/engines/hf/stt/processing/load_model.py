@@ -1,5 +1,7 @@
 import torch
 
+from .backends import TRANSCRIPTION_REQUEST_MODEL_TYPES
+
 _DTYPES = {
     "float16": torch.float16,
     "bfloat16": torch.bfloat16,
@@ -39,15 +41,15 @@ def load_asr_model(model_name, device, dtype="bfloat16", attn_implementation=Non
     - ``cohere_asr_v2`` (CohereLabs/cohere-transcribe-2.0, -nano): an
       encoder-decoder with ``apply_transcription_request``, loaded via
       AutoModelForSpeechSeq2Seq.
-    - other models whose processor has ``apply_transcription_request`` (e.g.
-      ``omniasr``, hf-audio/omniasr-llm-*-v2): AutoModelForMultimodalLM.
+    - ``omniasr`` (hf-audio/omniasr-llm-*-v2): AutoModelForMultimodalLM.
+    - other models whose processor has ``apply_transcription_request`` (Voxtral,
+      Canary, GLM-ASR...): refused (ValueError), as their prompts and outputs differ.
     - any other type (e.g. ``cohere_asr``): a Whisper-like speech-to-text
       encoder-decoder, loaded via AutoModelForSpeechSeq2Seq (built-in support,
       no remote code).
 
-    The backend (see backends.py) auto-detects which protocol to use from the
-    processor, so new transformers-ASR families can be added here without changing
-    the engine contract.
+    The backend (see backends.py) picks the protocol from the model type and the
+    processor.
     """
     from transformers import AutoConfig, AutoProcessor
 
@@ -74,6 +76,13 @@ def load_asr_model(model_name, device, dtype="bfloat16", attn_implementation=Non
             kwargs["attn_implementation"] = attn_implementation
         model = _ModelCls.from_pretrained(model_name, **kwargs).eval()
     elif hasattr(processor, "apply_transcription_request") and model_type != "cohere_asr_v2":
+        if model_type not in TRANSCRIPTION_REQUEST_MODEL_TYPES:
+            raise ValueError(
+                f"{model_name} (model type {model_type!r}) is not supported on the "
+                "transformers backend. Supported there: Qwen3-ASR, Omnilingual ASR, Cohere "
+                "Transcribe (03-2026 and 2), Whisper and the non-autoregressive Granite "
+                "Speech; other models run on the vllm backend (see the engine README)."
+            )
         from transformers import AutoModelForMultimodalLM
 
         kwargs = {"dtype": torch_dtype, "device_map": device_map}
