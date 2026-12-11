@@ -186,9 +186,9 @@ the `transformers` backend, another model is refused at startup with a clear err
   chat endpoint instead (see [Granite-Speech](#granite-speech)), and so does
   Phi-4-multimodal, with the speech LoRA adapter of its repository (`speech-lora/`,
   passed to vLLM by the engine) and its ASR prompt ("Transcribe the audio to text.").
-  Phi-4-multimodal detects the language itself (it cannot be forced) and takes no
-  hotwords; its audio languages are English, Chinese, German, French, Italian,
-  Japanese, Spanish and Portuguese. Its card suggests audio of 40 s at most for
+  Phi-4-multimodal detects the language itself and takes no hotwords; a given
+  language is rejected (see [Language](#language)); its audio languages are
+  English, Chinese, German, French, Italian, Japanese, Spanish and Portuguese. Its card suggests audio of 40 s at most for
   transcription: the engine cuts longer files into chunks of 40 s, unless
   `LONG_FILE_THRESHOLD` or `LONG_FILE_CHUNK_LEN` is set.
   The **†-marked** models run on the **`transformers` backend only** (vLLM does
@@ -371,6 +371,10 @@ backends.
   English name). It must be one the model supports (see below), otherwise the
   request is rejected (HTTP 400, or a failed Celery task), on every backend.
   It is returned as `language` in the result.
+  **Models that take no language** (Phi-4-multimodal, the non-autoregressive
+  Granite-Speech, Granite-Speech 4.1 and 3.3) reject any given language: with
+  them, keep `LANGUAGE=*`. Set to a language, `LANGUAGE` makes every request
+  fail, and the server fails at startup (its warmup request is rejected).
 - `LANGUAGE=*` (or unset): the language is unknown.
     - With **language identification** (`LANGUAGE_IDENTIFICATION=true`, the
       default), the language is first identified by SpeechBrain's ECAPA model
@@ -378,8 +382,10 @@ backends.
       the audio, choosing **only among the languages of the model**: by default
       the languages documented on its model card when it lists them, else all
       those it supports (`LANGUAGE_IDENTIFICATION_LANGUAGES=supported`: always
-      all those it supports). It is then forced for the transcription, used to
-      choose the aligner, and returned as `language`. Models that require a language (Cohere) then work
+      all those it supports). It is then forced for the transcription (except
+      for Granite-Speech and Omnilingual ASR, which a wrong language misleads,
+      and the models that take none), used to choose the aligner, and returned
+      as `language`. Models that require a language (Cohere) then work
       without one. When the most likely language of the 107 is not
       one of them (audio in another language), a warning is logged and the most
       likely of them is used. Cost: about 20 ms per request on GPU,
@@ -539,23 +545,27 @@ against the audio (`ALIGNER_MODEL`).
   with an explicit error. Convert such files to WAV upstream.
 - **Word timestamps** come from the forced-alignment model (see above), which
   runs only on metadata requests. Disable it with `ALIGNER_MODEL=none`.
-- **Long audio**: handling depends on the backend.
+- **Long audio**: handling depends on the backend and the model.
   - On the **`vllm`** backend, vLLM chunks long audio **server-side** (~30 s
     windows, split at quiet points with a short overlap), so `LONG_FILE_THRESHOLD`
     / `LONG_FILE_CHUNK_LEN` have **no effect**. Exceptions: Voxtral, which vLLM
-    feeds whole (its context grows with the audio duration), and Granite-Speech
-    (sent to the chat endpoint, see [Granite-Speech](#granite-speech)). For them
-    the engine cuts files longer than `LONG_FILE_THRESHOLD` into
-    `LONG_FILE_CHUNK_LEN` pieces itself, as on the `transformers` backend (for
-    Granite-Speech, 120 s by default instead of 240 s), so they work on any
+    feeds whole (its context grows with the audio duration), and the models sent
+    to the chat endpoint: Granite-Speech (see [Granite-Speech](#granite-speech))
+    and Phi-4-multimodal. For them the engine cuts files longer than
+    `LONG_FILE_THRESHOLD` into `LONG_FILE_CHUNK_LEN` pieces itself, as on the
+    `transformers` backend (by default 240 s, but 120 s for Granite-Speech and
+    40 s for Phi-4-multimodal, as their cards advise), so they work on any
     length with the default memory settings.
-  - On the **`transformers`** backend, only models that do not self-chunk
-    (Qwen3-ASR) are chunked by the engine: files longer than `LONG_FILE_THRESHOLD`
-    seconds are transcribed in consecutive non-overlapping chunks of
-    `LONG_FILE_CHUNK_LEN` seconds (word timestamps offset per chunk), avoiding
-    out-of-memory / truncation. A word spoken across a chunk boundary may be split
-    there; keep chunks a few minutes long to make this rare. Seq2seq models
-    (Cohere) self-chunk, so these vars do not affect them either.
+  - On the **`transformers`** backend, the models that do not cut long audio
+    themselves are chunked by the engine: Qwen3-ASR, Omnilingual ASR (40 s by
+    default, see above) and the non-autoregressive Granite-Speech. Files longer
+    than `LONG_FILE_THRESHOLD` seconds are transcribed in consecutive
+    non-overlapping chunks of `LONG_FILE_CHUNK_LEN` seconds (word timestamps
+    offset per chunk), avoiding out-of-memory / truncation. A word spoken across
+    a chunk boundary may be split there. Cohere Transcribe (both versions) and
+    Whisper cut long audio themselves, so these vars do not affect them.
+  - When `LONG_FILE_THRESHOLD` or `LONG_FILE_CHUNK_LEN` is set, it replaces the
+    per-model values above for every model the engine chunks.
 - Efficiency: the default attention (`sdpa`) already uses Flash-Attention
   kernels on supported GPUs, so it is efficient out of the box. Other knobs:
   `DTYPE`, `MAX_NEW_TOKENS`, and `ATTN_IMPLEMENTATION=flash_attention_2` (opt-in;

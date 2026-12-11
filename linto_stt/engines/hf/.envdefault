@@ -66,7 +66,9 @@ MAX_NEW_TOKENS=1280
 # transcribed in consecutive chunks of LONG_FILE_CHUNK_LEN seconds (VRAM grows
 # ~linearly with length). The 4-minute default keeps the per-pass footprint
 # modest and under the aligner's ~5-minute limit. Raise these together with
-# MAX_NEW_TOKENS for fewer/larger passes when VRAM allows.
+# MAX_NEW_TOKENS for fewer/larger passes when VRAM allows. Unset, some models
+# have their own value (Granite Speech on vLLM: 120 s; Omnilingual ASR and
+# Phi-4-multimodal: 40 s); set, it applies to all models the engine chunks.
 # LONG_FILE_THRESHOLD=240
 # LONG_FILE_CHUNK_LEN=240
 

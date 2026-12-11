@@ -45,7 +45,7 @@ def _long_file_settings(asr):
 
 
 def decode(audio, model, with_word_timestamps, language=None, hotwords=None):
-    """Transcribe a mono 16 kHz float32 numpy array with a Qwen3-ASR model.
+    """Transcribe a mono 16 kHz float32 numpy array with the loaded ASR model.
 
     - `language`: a code ("fr") or name ("French") forces the language; it must
       be one the model supports (else ValueError, an HTTP 400). None / "*": with
@@ -115,11 +115,12 @@ def decode(audio, model, with_word_timestamps, language=None, hotwords=None):
 
     duration = len(audio) / SAMPLE_RATE
     threshold, chunk_len = _long_file_settings(asr)
-    # Some backends split long audio themselves (the vLLM serve backend chunks
-    # server-side ~30s; seq2seq models such as Cohere self-chunk), so the engine
-    # must not also chunk them -- LONG_FILE_THRESHOLD then has no effect. It only
-    # applies to models that do not self-chunk: Qwen3-ASR in-process, and the
-    # models vLLM does not window (Voxtral).
+    # Some backends split long audio themselves (vLLM's transcription endpoint
+    # chunks server-side ~30 s; Cohere Transcribe and Whisper cut it themselves), so
+    # the engine must not also chunk them: LONG_FILE_THRESHOLD then has no effect.
+    # It only applies to the models that do not (handles_long_audio False): Qwen3-ASR,
+    # Omnilingual ASR and the NAR Granite Speech in-process; Voxtral, Granite Speech
+    # and Phi-4-multimodal on the vLLM backend.
     if duration <= threshold or getattr(asr, "handles_long_audio", False):
         text, words, result_language = _transcribe_segment(
             model, audio, with_word_timestamps, asr_language, prompt, language

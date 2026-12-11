@@ -47,7 +47,8 @@ MAX_NEW_TOKENS = int(os.environ.get("MAX_NEW_TOKENS", "1280"))
 LONG_FILE_THRESHOLD = int(os.environ.get("LONG_FILE_THRESHOLD", "240"))
 LONG_FILE_CHUNK_LEN = int(os.environ.get("LONG_FILE_CHUNK_LEN", "240"))
 # Whether they were set: when not, a model may have its own default (Granite
-# Speech on the vLLM backend: chunks of 120 s, as its model card advises).
+# Speech on the vLLM backend: chunks of 120 s; Omnilingual ASR and Phi-4-multimodal:
+# 40 s; as their documentation advises).
 LONG_FILE_SETTINGS_FROM_ENV = bool(
     os.environ.get("LONG_FILE_THRESHOLD") or os.environ.get("LONG_FILE_CHUNK_LEN")
 )
