@@ -270,6 +270,8 @@ class TransformersASRBackend:
     """
 
     name = "transformers"
+    # Omnilingual ASR: chunks of the engine for long audio (see __init__).
+    OMNIASR_CHUNK_LEN = 40
 
     def __init__(self, processor, model):
         self.processor = processor
@@ -292,6 +294,10 @@ class TransformersASRBackend:
         # Seq2seq models (Cohere, Whisper) handle long audio themselves, so the
         # engine must NOT also chunk them.
         self.handles_long_audio = not (self._uses_request or self._is_nar)
+        if model_type == "omniasr":
+            # 50 audio tokens per second in a context of 8192: Meta accepts audio
+            # shorter than 40 s only (README of facebookresearch/omnilingual-asr).
+            self.long_file_chunk_len = self.OMNIASR_CHUNK_LEN
         caps = detect_capabilities(processor)
         self.supports_hotwords = caps["hotwords"]
         self.supports_language_spec = caps["language_spec"]

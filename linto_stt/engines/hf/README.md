@@ -213,6 +213,9 @@ MODEL=Qwen/Qwen3-ASR-1.7B-hf DEVICE=cuda BACKEND=transformers uv run main.py -m 
   possibility; such a request would then get an empty `words` list.
 - ‡ Omnilingual ASR without a language runs in its language-agnostic mode; it
   does not report the language (the engine's language identification does, when on).
+  It takes audio shorter than 40 s only (50 audio tokens per second in a context of
+  8,192): the engine cuts longer files into chunks of 40 s, unless
+  `LONG_FILE_THRESHOLD` or `LONG_FILE_CHUNK_LEN` is set.
 - **Word-level timestamps** (via the forced aligner) work for *every* model.
 - **Capabilities are detected from the model's processor signature, not its
   name**, so a request asking for an unsupported feature (hotwords on a model
