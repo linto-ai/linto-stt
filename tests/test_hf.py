@@ -188,6 +188,15 @@ VLLM_MARKS = [
     pytest.mark.skipif(not _vllm_installed(), reason="vllm extra not installed"),
 ]
 
+# GPU server tests on the in-process transformers backend: no vllm mark, and they
+# run without the hf-vllm extra.
+TRANSFORMERS_GPU_MARKS = [
+    pytest.mark.hf,
+    pytest.mark.uv,
+    pytest.mark.gpu,
+    pytest.mark.slow,
+]
+
 
 class TestHfVllm:
     """Qwen3-ASR on the vllm backend, one server (LANGUAGE=fr)."""
@@ -283,7 +292,7 @@ class TestHfCohereVllm:
 class TestHfCohereTransformers:
     """Cohere on the transformers backend."""
 
-    pytestmark = VLLM_MARKS
+    pytestmark = TRANSFORMERS_GPU_MARKS
 
     @pytest.mark.parametrize(
         "uv_server", [_cohere_config("fr", "cohere-transformers", backend="transformers")],
@@ -301,7 +310,7 @@ class TestHfOmniASRTransformers:
     """Omnilingual ASR (model type "omniasr") on the transformers backend: an audio LLM
     whose processor has apply_transcription_request, as Qwen3-ASR, but its own decoding."""
 
-    pytestmark = VLLM_MARKS
+    pytestmark = TRANSFORMERS_GPU_MARKS
 
     @pytest.mark.parametrize("uv_server", [pytest.param(
         {"engine": "hf", "mode": "http", "port": 0,
@@ -492,8 +501,8 @@ class TestHfCohere2VllmImage:
 class TestHfPhi4Vllm:
     """Phi-4-multimodal (model type "phi4mm") on the vllm backend: chat endpoint,
     with the speech LoRA adapter of its repository served under the name "speech".
-    No forced language (the model detects it): the engine's language identification
-    gives the language of the response."""
+    No forced language (the model detects it, and a given one is rejected): the
+    engine's language identification gives the language of the response."""
 
     pytestmark = VLLM_MARKS
 
@@ -507,6 +516,9 @@ class TestHfPhi4Vllm:
             f"Unexpected transcription: {result}"
         )
         assert result["language"] == "fr"
+        # It takes no language: a given one is rejected.
+        with pytest.raises(RuntimeError, match=r"\(400\).*does not take a forced language"):
+            transcribe_http(uv_server["url"], str(test_audio_bonjour), language="fr")
 
     @pytest.mark.long
     @pytest.mark.parametrize("uv_server", [pytest.param(
@@ -525,10 +537,10 @@ class TestHfPhi4Vllm:
 class TestHfGraniteNarTransformers:
     """Non-autoregressive Granite Speech on the transformers backend, with the code of
     its repository and its own transcribe() method. No forced language (the model
-    detects it): the engine's language identification gives the language of the
-    response. Without flash-attn, the engine uses SDPA (one segment at a time)."""
+    detects it, and a given one is rejected): the engine's language identification
+    gives the language of the response. Without flash-attn, the engine uses SDPA (one segment at a time)."""
 
-    pytestmark = VLLM_MARKS
+    pytestmark = TRANSFORMERS_GPU_MARKS
 
     @pytest.mark.parametrize("uv_server", [pytest.param(
         {"engine": "hf", "mode": "http", "port": 0,
@@ -540,6 +552,9 @@ class TestHfGraniteNarTransformers:
             f"Unexpected transcription: {result}"
         )
         assert result["language"] == "fr"
+        # It takes no language: a given one is rejected.
+        with pytest.raises(RuntimeError, match=r"\(400\).*does not take a forced language"):
+            transcribe_http(uv_server["url"], str(test_audio_bonjour), language="fr")
 
 
 @pytest.mark.hf
@@ -852,7 +867,7 @@ def whisper_tf_server(project_root, server_timeout):
 class TestHfWhisperTransformers:
     """Whisper on the transformers backend, one server."""
 
-    pytestmark = VLLM_MARKS
+    pytestmark = TRANSFORMERS_GPU_MARKS
 
     def test_language_forced(self, whisper_tf_server, test_audio_bonjour):
         result = transcribe_http(whisper_tf_server["url"], str(test_audio_bonjour), full=True)
