@@ -114,8 +114,9 @@ def _poll_healthcheck(url, timeout, process_or_container=None, get_logs=None,
     shown = 0  # chars of server log already surfaced
     last_error = None
     logger.info(
-        f"Waiting for {label} to become ready at {url} — the model loads "
-        f"lazily on first use, so this can take a while (up to {timeout:.0f}s)..."
+        f"Waiting for {label} to become ready at {url}: the server loads the model "
+        f"and runs a warmup transcription first, so this can take a while "
+        f"(up to {timeout:.0f}s)..."
     )
     while time.monotonic() < deadline:
         logs = get_logs() if get_logs else ""
