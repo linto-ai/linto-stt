@@ -630,6 +630,8 @@ class VllmServeBackend:
             # Its 3.8B language model takes about 128 KiB of KV cache per token: a
             # 4096-token context needs slightly more than the default 0.5 GiB.
             "kv_cache_memory_bytes": 1 << 30,
+            # Its card: "maximum audio length is suggested to be 40s" (for ASR).
+            "chunk_len": 40,
         },
     }
     CHAT_LORA_NAME = "speech"  # name the adapter is served under
@@ -691,8 +693,10 @@ class VllmServeBackend:
             self.handles_long_audio = False
             self.long_file_chunk_len = self.GRANITE_CHUNK_LEN
         if self.chat_lora is not None:
-            # The chat endpoint does not cut long audio: the engine does.
+            # The chat endpoint does not cut long audio: the engine does, in chunks of
+            # the length advised for the model.
             self.handles_long_audio = False
+            self.long_file_chunk_len = self.chat_lora["chunk_len"]
             self.forces_identified_language = False
 
         self._model_folder = None

@@ -36,8 +36,8 @@ def _hotwords_prompt(hotwords, asr=None):
 def _long_file_settings(asr):
     """(threshold, chunk length) in seconds for the audio the engine cuts: the
     LONG_FILE_* settings when set, else the backend's own chunk length when it
-    has one (Granite Speech on the vLLM backend: 120 s; Omnilingual ASR: 40 s), else
-    the defaults."""
+    has one (Granite Speech on the vLLM backend: 120 s; Omnilingual ASR and
+    Phi-4-multimodal: 40 s), else the defaults."""
     own = getattr(asr, "long_file_chunk_len", None)
     if LONG_FILE_SETTINGS_FROM_ENV or not own:
         return LONG_FILE_THRESHOLD, LONG_FILE_CHUNK_LEN

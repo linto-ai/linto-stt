@@ -187,7 +187,9 @@ MODEL=Qwen/Qwen3-ASR-1.7B-hf DEVICE=cuda BACKEND=transformers uv run main.py -m 
   passed to vLLM by the engine) and its ASR prompt ("Transcribe the audio to text.").
   Phi-4-multimodal detects the language itself (it cannot be forced) and takes no
   hotwords; its audio languages are English, Chinese, German, French, Italian,
-  Japanese, Spanish and Portuguese.
+  Japanese, Spanish and Portuguese. Its card suggests audio of 40 s at most for
+  transcription: the engine cuts longer files into chunks of 40 s, unless
+  `LONG_FILE_THRESHOLD` or `LONG_FILE_CHUNK_LEN` is set.
   The **†-marked** models run on the **`transformers` backend only** (vLLM does
   not serve them): Omnilingual ASR (Meta's LLM variants converted to transformers,
   transformers >= 5.24), Cohere Transcribe 2 (transformers >= 5.27; its "-vllm"

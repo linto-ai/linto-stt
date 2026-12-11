@@ -508,6 +508,19 @@ class TestHfPhi4Vllm:
         )
         assert result["language"] == "fr"
 
+    @pytest.mark.long
+    @pytest.mark.parametrize("uv_server", [pytest.param(
+        {"engine": "hf", "mode": "http", "port": 0,
+         "env_overrides": {"MODEL": PHI4_MODEL, "DEVICE": "cuda", "BACKEND": "vllm", **EAGER}},
+        id="phi4-vllm-long")], indirect=True)
+    def test_long_file(self, uv_server, chunked_audio):
+        """The chat endpoint does not cut long audio, and the model card suggests 40 s at
+        most: the engine cuts the 6-minute file into chunks of 40 s, and the whole file
+        is transcribed, with word timestamps over all of it."""
+        result = transcribe_http(uv_server["url"], str(chunked_audio), timeout=900, full=True)
+        _assert_whole_file(result["text"], CHUNKED_AUDIO_REPEATS)
+        _assert_continuous_words(result, CHUNKED_AUDIO_REPEATS * 20)
+
 
 class TestHfGraniteNarTransformers:
     """Non-autoregressive Granite Speech on the transformers backend, with the code of
@@ -966,7 +979,8 @@ CHUNKED_AUDIO_REPEATS = 18  # x 20 s = 6 minutes
 def chunked_audio(tmp_path_factory):
     """A 6-minute WAV (the 20 s hotel dialogue repeated): longer than the chunks
     the engine cuts for the models that do not window long audio themselves (240 s,
-    120 s for Granite, 40 s for Omnilingual ASR), so it is cut into several chunks."""
+    120 s for Granite, 40 s for Omnilingual ASR and Phi-4-multimodal), so it is cut
+    into several chunks."""
     import numpy as np
     import wavio
 
