@@ -366,6 +366,34 @@ class TestWhisperModels:
             f"Unexpected transcription: {result}"
         )
 
+    @pytest.mark.gpu
+    @pytest.mark.long
+    @pytest.mark.parametrize(
+        "uv_server",
+        [
+            pytest.param(
+                {
+                    "engine": "whisper",
+                    "mode": "http",
+                    "port": 0,
+                    "env_overrides": {"MODEL": "TheStageAI/thewhisper-large-v3-turbo",
+                                      "LANGUAGE": "fr", "DEVICE": "cuda"},
+                },
+                id="model-thewhisper",
+            ),
+        ],
+        indirect=True,
+    )
+    def test_model_converted_from_transformers(self, uv_server, test_audio_hotel):
+        """A large-v3 family model given as a Hugging Face identifier (a fine-tune of
+        large-v3-turbo, 3.2 GB to download): the engine converts it to CTranslate2,
+        copying its preprocessor_config.json (128 mel bins; without it, faster-whisper
+        computes 80 and the transcription fails)."""
+        result = transcribe_http(uv_server["url"], str(test_audio_hotel))
+        assert get_expected_regex(str(test_audio_hotel), "fr").search(result), (
+            f"Unexpected transcription: {result}"
+        )
+
 
 # ---------------------------------------------------------------------------
 # Docker tests
@@ -411,6 +439,27 @@ class TestWhisperDockerGPU:
     def test_integration_cuda(self, docker_server, test_audio_bonjour):
         result = transcribe_http(docker_server["url"], str(test_audio_bonjour))
         assert get_expected_regex(str(test_audio_bonjour), "fr").search(result), (
+            f"Unexpected transcription: {result}"
+        )
+
+    @pytest.mark.long
+    @pytest.mark.parametrize(
+        "docker_server",
+        list(
+            _whisper_docker_configs(
+                "cuda", [None], dockerfile="Dockerfile", use_gpu=True,
+                model="TheStageAI/thewhisper-large-v3-turbo",
+            )
+        ),
+        indirect=True,
+    )
+    def test_model_converted_from_transformers(self, docker_server, test_audio_hotel):
+        """A large-v3 family model given as a Hugging Face identifier, in the image: at
+        the first transcription, the engine installs torch and transformers with pip,
+        downloads the model (3.2 GB) and converts it to CTranslate2 inside the container
+        (nothing is kept between runs), copying its preprocessor_config.json."""
+        result = transcribe_http(docker_server["url"], str(test_audio_hotel), timeout=1800)
+        assert get_expected_regex(str(test_audio_hotel), "fr").search(result), (
             f"Unexpected transcription: {result}"
         )
 
