@@ -47,7 +47,8 @@ MAX_NEW_TOKENS = int(os.environ.get("MAX_NEW_TOKENS", "1280"))
 LONG_FILE_THRESHOLD = int(os.environ.get("LONG_FILE_THRESHOLD", "240"))
 LONG_FILE_CHUNK_LEN = int(os.environ.get("LONG_FILE_CHUNK_LEN", "240"))
 # Whether they were set: when not, a model may have its own default (Granite
-# Speech on the vLLM backend: chunks of 120 s, as its model card advises).
+# Speech on the vLLM backend: chunks of 120 s; Omnilingual ASR and Phi-4-multimodal:
+# 40 s; as their documentation advises).
 LONG_FILE_SETTINGS_FROM_ENV = bool(
     os.environ.get("LONG_FILE_THRESHOLD") or os.environ.get("LONG_FILE_CHUNK_LEN")
 )
@@ -55,6 +56,19 @@ LONG_FILE_SETTINGS_FROM_ENV = bool(
 # Attention kernel, e.g. "flash_attention_2" (needs flash-attn + fp16/bf16).
 # None lets transformers pick its default ("sdpa").
 ATTN_IMPLEMENTATION = os.environ.get("ATTN_IMPLEMENTATION") or None
+
+# Transcript style, for the models that have one (Cohere Transcribe 2):
+# "verbatim" keeps the disfluencies (fillers such as "euh", repetitions), "clean"
+# removes them.
+# Word timestamps of the models that produce them (Cohere Transcribe 2), instead of the
+# forced aligner (ALIGNER_MODEL), which stays the fallback. "false": always the aligner.
+NATIVE_WORD_TIMESTAMPS = os.environ.get("NATIVE_WORD_TIMESTAMPS", "true").strip().lower() in (
+    "1", "true", "yes", "on"
+)
+
+TRANSCRIPT_MODE = (os.environ.get("TRANSCRIPT_MODE") or "verbatim").strip().lower()
+if TRANSCRIPT_MODE not in ("verbatim", "clean"):
+    raise ValueError(f"Invalid TRANSCRIPT_MODE={TRANSCRIPT_MODE!r}: use 'verbatim' or 'clean'")
 
 # Default hotwords/keywords used to bias decoding (proper nouns, jargon). They
 # are passed to the model as its context `prompt`. A falsy value means no
@@ -93,26 +107,26 @@ if LANGUAGE_IDENTIFICATION_LANGUAGES not in ("documented", "supported"):
         "use 'documented' or 'supported'"
     )
 
-# Companion forced aligner used to produce word-level timestamps: a
-# Qwen3-ForcedAligner checkpoint, or "mms" (Meta's language-agnostic MMS CTC
-# aligner, see processing/aligners.py). It is only loaded and run when a request
-# asks for metadata (word timestamps); plain-text requests never touch it, so it
-# adds no cost to the fast path. Set ALIGNER_MODEL empty / "none" to disable
-# alignment (the `words` list is then returned empty for metadata requests).
-# ALIGNER_FALLBACK_MODEL names a second aligner (loaded at startup with the
-# primary one), used for the requests the primary one does not cover (a language
-# outside its set, audio over its duration limit): "mms" by default behind the
-# Qwen aligner; "none" to always use the primary aligner.
+# Companion forced aligner used to produce word-level timestamps: "mms" (Meta's
+# language-agnostic MMS CTC aligner, the default), or a Qwen3-ForcedAligner
+# checkpoint (see processing/aligners.py). The MMS aligner is the default because
+# it makes far fewer gross errors on meetings (benchmark/README.md: words off by
+# more than 0.5 s, and words left without duration), for any language and length.
+# It is only loaded and run when a request asks for metadata (word timestamps);
+# plain-text requests never touch it, so it adds no cost to the fast path. Set
+# ALIGNER_MODEL empty / "none" to disable alignment (the `words` list is then
+# returned empty for metadata requests). ALIGNER_FALLBACK_MODEL names an optional
+# second aligner (none by default), used for the requests the primary one does
+# not cover (a language outside its set, audio over its duration limit): useful
+# only behind the Qwen aligner.
 
 
 def _optional_model(name):
     return None if name.strip().lower() in ("", "none", "false", "0") else name
 
 
-ALIGNER_MODEL = _optional_model(
-    os.environ.get("ALIGNER_MODEL", "Qwen/Qwen3-ForcedAligner-0.6B-hf")
-)
-ALIGNER_FALLBACK_MODEL = _optional_model(os.environ.get("ALIGNER_FALLBACK_MODEL", "mms"))
+ALIGNER_MODEL = _optional_model(os.environ.get("ALIGNER_MODEL", "mms"))
+ALIGNER_FALLBACK_MODEL = _optional_model(os.environ.get("ALIGNER_FALLBACK_MODEL", "none"))
 
 
 def set_num_threads(n):

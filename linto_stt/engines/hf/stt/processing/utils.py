@@ -24,7 +24,7 @@ def get_device():
 
 
 def get_language(language=None):
-    """Resolve the request/LANGUAGE-env language into the form Qwen3-ASR expects.
+    """Resolve the request/LANGUAGE-env language into the form the backends expect.
 
     Returns a short ISO code (e.g. "fr") or None for automatic detection.
     Accepts an ISO code ("fr"), a BCP-47 tag ("fr-FR") or a full English name

@@ -89,18 +89,18 @@ With the default settings, the models needed are:
 |---|---|---|
 | The ASR model, e.g. `Qwen/Qwen3-ASR-1.7B-hf` | `MODEL` | always |
 | Its vLLM checkpoint, e.g. `Qwen/Qwen3-ASR-1.7B` | (`MODEL` without `-hf`) | `vllm` backend, Qwen3-ASR only (vLLM serves the non-`-hf` checkpoint) |
-| `Qwen/Qwen3-ForcedAligner-0.6B-hf` | `ALIGNER_MODEL` | word timestamps (unless `ALIGNER_MODEL=none` or `mms`) |
-| MMS aligner, `model.pt` (1.2 GB) from `https://dl.fbaipublicfiles.com/mms/torchaudio/ctc_alignment_mling_uroman/model.pt` | `ALIGNER_FALLBACK_MODEL` (or `ALIGNER_MODEL=mms`) | unless `ALIGNER_FALLBACK_MODEL=none`; not on Hugging Face: torchaudio keeps it in the torch hub cache, `$TORCH_HOME/hub/checkpoints/model.pt` |
+| MMS aligner, `model.pt` (1.2 GB) from `https://dl.fbaipublicfiles.com/mms/torchaudio/ctc_alignment_mling_uroman/model.pt` | `ALIGNER_MODEL` | word timestamps (unless `ALIGNER_MODEL=none`); not on Hugging Face: torchaudio keeps it in the torch hub cache, `$TORCH_HOME/hub/checkpoints/model.pt` |
+| `Qwen/Qwen3-ForcedAligner-0.6B-hf` | `ALIGNER_MODEL` | only if chosen as the aligner |
 | `speechbrain/lang-id-voxlingua107-ecapa` | `LANGUAGE_IDENTIFICATION_MODEL` | unless `LANGUAGE_IDENTIFICATION=false` |
 
-On GPU these models are loaded at startup, so a missing one makes the server
-fail at startup rather than at the first request; the last "Loading ..." line of
+These models are loaded at startup, so a missing one makes the server fail at
+startup rather than at the first request; the last "Loading ..." line of
 the log names the model that could not be found.
 
 **1. Mount pre-filled caches.** Fill a Hugging Face cache and a torch cache on a
 machine with internet access, for instance by starting the container once there
-with the same settings and the same mounts (on GPU, the startup loads every model
-listed above; on CPU, models load at the first request, so send one), or with
+with the same settings and the same mounts (the startup loads every model listed
+above), or with
 `hf download <repository>` and a copy of `model.pt` into
 `<torch cache>/hub/checkpoints/`. Then mount both caches and set
 `HF_HUB_OFFLINE=1`, so that nothing tries to reach the Hub:
@@ -130,7 +130,6 @@ docker run -p 8080:80 --rm \
   -e DEVICE=cuda --gpus all --shm-size=2g \
   -v /path/to/models:/models:ro \
   -e MODEL=/models/Qwen/Qwen3-ASR-1.7B-hf \
-  -e ALIGNER_MODEL=/models/Qwen/Qwen3-ForcedAligner-0.6B-hf \
   -e LANGUAGE_IDENTIFICATION_MODEL=/models/speechbrain/lang-id-voxlingua107-ecapa \
   -v /path/to/torch_cache:/opt/torch_cache -e TORCH_HOME=/opt/torch_cache \
   -e HF_HUB_OFFLINE=1 \
@@ -139,9 +138,8 @@ docker run -p 8080:80 --rm \
 ```
 
 Here `/path/to/models` holds `Qwen/Qwen3-ASR-1.7B-hf`, `Qwen/Qwen3-ASR-1.7B` (for
-the `vllm` backend), `Qwen/Qwen3-ForcedAligner-0.6B-hf` and
-`speechbrain/lang-id-voxlingua107-ecapa`, and the torch cache holds
-`hub/checkpoints/model.pt` (MMS). Mounting the caches outside the container
+the `vllm` backend) and `speechbrain/lang-id-voxlingua107-ecapa`, and the torch
+cache holds `hub/checkpoints/model.pt` (the MMS aligner). Mounting the caches outside the container
 user's home (`/opt/...` here) avoids the entrypoint's ownership change on them;
 `USER_ID` / `GROUP_ID` let the container user read them.
 
@@ -163,24 +161,66 @@ MODEL=Qwen/Qwen3-ASR-1.7B-hf DEVICE=cuda BACKEND=transformers uv run main.py -m 
 
 ## Supported models
 
-`MODEL` is any transformers-native ASR checkpoint; the family is detected from its
-`model_type`.
+`MODEL` is a checkpoint of one of the families below (a local folder, or a Hugging
+Face id other than those listed); the family is detected from its `model_type`. On
+the `transformers` backend, another model is refused at startup with a clear error.
 
 | Model (`model_type`) | `MODEL` id(s) | Auto language detect | Force language | Hotwords |
 |---|---|:---:|:---:|:---:|
 | **Qwen3-ASR** (`qwen3_asr`) | `Qwen/Qwen3-ASR-1.7B-hf` (default), `Qwen/Qwen3-ASR-0.6B-hf` | ✅ | ✅ | ✅ |
 | **Cohere Transcribe** (`cohere_asr`) | `CohereLabs/cohere-transcribe-03-2026` | ❌ | ✅ | ❌ |
+| **Whisper** (`whisper`) | `openai/whisper-large-v3`, `openai/whisper-large-v3-turbo` | ✅ | ✅ | ❌ |
 | **Voxtral** (`voxtral`) \* | `mistralai/Voxtral-Mini-3B-2507`, `mistralai/Voxtral-Small-24B-2507` | ✅ | ✅ | ❌ |
 | **Granite-Speech** (`granite_speech`) \* | `ibm-granite/granite-speech-5.0-2b`, `ibm-granite/granite-speech-4.1-2b`, `ibm-granite/granite-speech-3.3-8b` | ✅ | ✅ 5.0 only | ✅ 5.0, 4.1 |
-| **Whisper** (`whisper`) | `openai/whisper-large-v3`, `openai/whisper-large-v3-turbo` | ✅ | ✅ | ❌ |
+| **Granite-Speech NAR** (`granite_speech_nar`) † | `ibm-granite/granite-speech-4.1-2b-nar` | ✅ | ❌ | ❌ |
+| **Phi-4-multimodal** (`phi4mm`) \* | `microsoft/Phi-4-multimodal-instruct` | ✅ | ❌ | ❌ |
+| **Omnilingual ASR** (`omniasr`) † | `hf-audio/omniasr-llm-7b-v2`, `hf-audio/omniasr-llm-3b-v2`, `hf-audio/omniasr-llm-1b-v2`, `hf-audio/omniasr-llm-300m-v2` | ✅ ‡ | ✅ | ❌ |
+| **Cohere Transcribe 2** (`cohere_asr_v2`) † | `CohereLabs/cohere-transcribe-2.0`, `CohereLabs/cohere-transcribe-2.0-nano` | ✅ | ✅ | ❌ |
 
 - **Backends.** Qwen3-ASR, Cohere and Whisper run on **both** the `transformers`
   and `vllm` backends (on `transformers`, Whisper decodes audio over 30 s with
   transformers' sequential long-form decoding). The **\*-marked** models
-  (Voxtral, Granite-Speech) run on the **`vllm` backend only** for now (their
+  (Voxtral, Granite-Speech, Phi-4-multimodal) run on the **`vllm` backend only** for now (their
   in-process `transformers` path is not wired). vLLM serves Voxtral via the
   same transcription endpoint as the others. Granite-Speech goes through vLLM's
-  chat endpoint instead (see [Granite-Speech](#granite-speech)).
+  chat endpoint instead (see [Granite-Speech](#granite-speech)), and so does
+  Phi-4-multimodal, with the speech LoRA adapter of its repository (`speech-lora/`,
+  passed to vLLM by the engine) and its ASR prompt ("Transcribe the audio to text.").
+  Phi-4-multimodal detects the language itself and takes no hotwords; a given
+  language is rejected (see [Language](#language)); its audio languages are
+  English, Chinese, German, French, Italian, Japanese, Spanish and Portuguese. Its card suggests audio of 40 s at most for
+  transcription: the engine cuts longer files into chunks of 40 s, unless
+  `LONG_FILE_THRESHOLD` or `LONG_FILE_CHUNK_LEN` is set.
+  The **†-marked** models run on the **`transformers` backend only** (vLLM does
+  not serve them): Omnilingual ASR (Meta's LLM variants converted to transformers,
+  transformers >= 5.24), Cohere Transcribe 2 (transformers >= 5.27; its "-vllm"
+  repositories need a dedicated vLLM Docker image, not a vLLM release: the `vllm`
+  backend can only use such a server started separately, see `VLLM_SERVER_URL`
+  under [Backends](#backends)), and the
+  non-autoregressive Granite-Speech, served with the
+  code of its repository (`trust_remote_code`, for this model type only). Its card
+  asks for flash-attn, which keeps the recordings of a packed batch apart; without
+  it the engine uses SDPA, equivalent here since it sends one segment at a time.
+  It writes in lower case.
+- Cohere Transcribe 2 cuts long audio itself (chunks of 35 s at quiet points,
+  rejoined), so the engine sends the whole file. It keeps disfluencies (fillers,
+  repetitions) by default; `TRANSCRIPT_MODE=clean` removes them. It times the words
+  itself, at almost no cost: the engine uses these timestamps instead of the forced
+  aligner (`NATIVE_WORD_TIMESTAMPS=false` to use the aligner); a word it cannot time
+  (e.g. a stand-alone "?") gets the end of the previous word. The other models (Whisper
+  included) have no such timestamps: `NATIVE_WORD_TIMESTAMPS` changes nothing for them,
+  and costs nothing.
+- With Cohere Transcribe 2, the forced aligner is never loaded with the default
+  settings: it would only be, on first need, if the model could not time the words
+  of a request (not seen so far). `ALIGNER_MODEL=none` removes even that
+  possibility; such a request would then get an empty `words` list.
+- ‡ Omnilingual ASR without a language runs in its language-agnostic mode; it
+  does not report the language (the engine's language identification does, when on,
+  without giving it to the model: on French meetings, the right language changed
+  nothing, and a wrong one damaged the transcript).
+  It takes audio shorter than 40 s only (50 audio tokens per second in a context of
+  8,192): the engine cuts longer files into chunks of 40 s, unless
+  `LONG_FILE_THRESHOLD` or `LONG_FILE_CHUNK_LEN` is set.
 - **Word-level timestamps** (via the forced aligner) work for *every* model.
 - **Capabilities are detected from the model's processor signature, not its
   name**, so a request asking for an unsupported feature (hotwords on a model
@@ -192,8 +232,14 @@ MODEL=Qwen/Qwen3-ASR-1.7B-hf DEVICE=cuda BACKEND=transformers uv run main.py -m 
   `Qwen/Qwen3-ASR-1.7B` repo, which targets the separate `qwen-asr` package.
 - **VRAM:** the bigger checkpoints need a big GPU (Voxtral-Small is 24B,
   Granite-3.3 is 8B); the Mini/2B ones fit a single mid-range GPU.
+- **Not supported (yet)**, among the open models of the Open ASR Leaderboard
+  (2026-11-30):
+  - `salesforce-sovereign-intelligence/SOV-Transcribe-1`: remote code
+    (transformers 5.19 to 5.22), 26.6B parameters, and a mixture-of-experts layer
+    (`torch._grouped_mm`) that needs a GPU of compute capability 9.0 or 10.0
+    (an L4 is 8.9).
 
-All require **transformers >= 5.13** (the `hf` / `hf-vllm` extra); seq2seq
+All require **transformers >= 5.13** (the `hf` and `hf-vllm` extras install >= 5.27, for Cohere Transcribe 2 and Omnilingual ASR); seq2seq
 models (Cohere, Whisper) also use `librosa` (included). The `vllm` backend can
 serve any vLLM-servable ASR model, so **more leaderboard models can be added by
 listing + validating them** (no code), e.g. MOSS-Transcribe-Diarize
@@ -257,6 +303,19 @@ checkpoint, so an `-hf` `MODEL` is mapped to its non-`-hf` id automatically. The
 serve backend also reads `VLLM_SERVE_HOST` / `VLLM_SERVE_PORT` and
 `VLLM_SERVE_EXTRA_ARGS` (see [ENV.md](https://github.com/linto-ai/linto-stt/blob/master/ENV.md)).
 
+**A vLLM server started separately.** With `VLLM_SERVER_URL` (e.g.
+`http://vllm:8000`), the `vllm` backend uses a vLLM server that runs elsewhere
+(another container, another machine) instead of starting its own: the engine
+waits for it to answer, then sends its requests to the model it serves.
+`MODEL` still names the model on Hugging Face: the engine reads its processor
+(languages, hotwords, language given or detected), not its weights. The
+settings of the managed server (memory, port, extra arguments) do not apply:
+they belong to the command line of that server. The engine itself then needs no
+vLLM and no GPU for transcription (language identification still runs in the
+worker). This also gives access to models that the pinned vLLM release does not
+serve, such as Cohere Transcribe 2 through a server that serves it, whose own
+word timestamps the engine then uses.
+
 ### GPU memory of the vllm backend
 
 vLLM reserves its memory at startup: the model weights plus a KV cache. The
@@ -312,6 +371,10 @@ backends.
   English name). It must be one the model supports (see below), otherwise the
   request is rejected (HTTP 400, or a failed Celery task), on every backend.
   It is returned as `language` in the result.
+  **Models that take no language** (Phi-4-multimodal, the non-autoregressive
+  Granite-Speech, Granite-Speech 4.1 and 3.3) reject any given language: with
+  them, keep `LANGUAGE=*`. Set to a language, `LANGUAGE` makes every request
+  fail, and the server fails at startup (its warmup request is rejected).
 - `LANGUAGE=*` (or unset): the language is unknown.
     - With **language identification** (`LANGUAGE_IDENTIFICATION=true`, the
       default), the language is first identified by SpeechBrain's ECAPA model
@@ -319,8 +382,10 @@ backends.
       the audio, choosing **only among the languages of the model**: by default
       the languages documented on its model card when it lists them, else all
       those it supports (`LANGUAGE_IDENTIFICATION_LANGUAGES=supported`: always
-      all those it supports). It is then forced for the transcription, used to
-      choose the aligner, and returned as `language`. Models that require a language (Cohere) then work
+      all those it supports). It is then forced for the transcription (except
+      for Granite-Speech and Omnilingual ASR, which a wrong language misleads,
+      and the models that take none), used to choose the aligner, and returned
+      as `language`. Models that require a language (Cohere) then work
       without one. When the most likely language of the 107 is not
       one of them (audio in another language), a warning is logged and the most
       likely of them is used. Cost: about 20 ms per request on GPU,
@@ -335,12 +400,15 @@ backends.
 - Overridable per request with the `language` query parameter (HTTP) or task
   argument.
 
-Each model has two language lists, read from its files (never from its name):
+Each model has two language lists, read from its files (never from its name), except
+Phi-4-multimodal's, declared in the engine (see below):
 
 - **Supported**: a request for another language is rejected (HTTP 400), and
   language identification chooses only among these. Taken from what the model
-  itself enforces: Qwen3-ASR's processor, Cohere's config, Whisper's tokenizer.
-  The other models accept any of Whisper's 100 codes, which is what vLLM's
+  itself enforces: Qwen3-ASR's and Omnilingual ASR's processors, Cohere's config,
+  Whisper's tokenizer. Phi-4-multimodal: its 8 audio languages, declared in the
+  engine (its processor is remote code written for an older transformers). The
+  other models accept any of Whisper's 100 codes, which is what vLLM's
   transcription endpoint accepts (it rejects any other code).
 - **Documented**: the languages of the model card metadata (`language:`). A
   supported language outside them is still transcribed, with a warning in the
@@ -354,6 +422,10 @@ Each model has two language lists, read from its files (never from its name):
 | **Whisper** (large-v3, large-v3-turbo) | 100 (Whisper's tokenizer) | 99 (no `yue`) | detects it |
 | **Voxtral** (Mini-3B, Small-24B) | 100 (vLLM) | 8: `en, es, fr, pt, hi, de, nl, it` | detects it |
 | **Granite-Speech** | 100 (vLLM). A given language is passed to 5.0 only, and rejected by 4.1 and 3.3; an identified one is returned but never passed to the model (a wrong language makes it translate) | 5.0-2b, 4.1-2b: `en, fr, de, es, pt, ja`; 3.3-8b: `en, fr, de, es, pt` | detects it |
+| **Granite-Speech NAR** (4.1-2b-nar) | 100 (Whisper's codes). A language is never passed to the model (it takes none) | `en, fr, de, es, pt` | detects it |
+| **Phi-4-multimodal** | 8: `en, zh, de, fr, it, ja, es, pt` (its audio languages). A language is never passed to the model (its prompt takes none) | same 8 | detects it |
+| **Omnilingual ASR** | 150: the ISO 639-1 codes its processor maps to the model's own codes | none usable (its card lists 1,648 languages as ISO 639-3 codes) | language-agnostic mode |
+| **Cohere Transcribe 2** (2.0, 2.0-nano) | 14: `ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh` | same 14 | detects it (it does not report it) |
 
 With identification on (the default), a request without a language gets one
 of the **documented** languages, or of the **supported** ones when the card
@@ -374,15 +446,10 @@ The choice of ECAPA and its accuracy (98.7% correct on VoxLingua107's
 development set restricted to Qwen3-ASR's 30 languages, against 94.3% among
 all 107) come from a benchmark in this repository (`benchmark/lid/README.md`).
 
-Note: the forced aligner used for **word timestamps**
-([`Qwen3-ForcedAligner-0.6B-hf`](https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B-hf))
-covers only 11 languages (`zh, en, yue, fr, de, it, ja, ko, pt, ru, es`).
-For the other languages the aligner is still run, without a language hint (the
-hint only drives how the transcript is split into words; the model itself is
-language-agnostic), with a warning in the logs: timestamps are produced for every
-language, but their accuracy is only validated by Qwen for the 11 above. For a
-language-agnostic aligner see `ALIGNER_MODEL=mms` / `ALIGNER_FALLBACK_MODEL=mms`
-in the [Word timestamps](#word-timestamps) section.
+Note: the default forced aligner used for **word timestamps** (MMS) covers every
+language. The optional Qwen aligner (`ALIGNER_MODEL=Qwen/Qwen3-ForcedAligner-0.6B-hf`)
+is tuned for 11 languages only (`zh, en, yue, fr, de, it, ja, ko, pt, ru, es`); see
+the [Word timestamps](#word-timestamps) section.
 
 ### Hotwords
 
@@ -425,40 +492,42 @@ of the "Preferred prompt by task" table of their model card, read from the card
 
 ### Word timestamps
 
-Qwen3-ASR has no native word timestamps, so they are produced by a companion
-forced-alignment model, [`Qwen3-ForcedAligner-0.6B-hf`](https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B-hf)
-(`ALIGNER_MODEL`), which aligns the transcript against the audio.
+Word timestamps come from the model itself when it has them (Cohere Transcribe 2,
+see above), else from a companion **forced aligner**, which times the transcript
+against the audio (`ALIGNER_MODEL`).
 
 - The aligner is a **second model**. It runs **only** when a request asks for
   word timestamps, i.e. HTTP `Accept: application/json` and the Celery task (both
   go through the metadata path). Plain-text requests (`Accept: text/plain`) never
-  run it, so that fast path keeps the best RTF. On GPU the startup warmup
-  preloads it, and the fallback aligner below (so no request waits for an
-  aligner to load); otherwise they are loaded on first use.
+  run it, so that fast path keeps the best RTF. The startup warmup preloads it
+  (so no request waits for it to load).
+- **MMS aligner (default).** Meta's MMS forced aligner (torchaudio's `MMS_FA`
+  bundle: a 300M wav2vec2 CTC model trained on 1,100+ languages). It is
+  language-agnostic: each word is romanised with `uroman` (`Привет` -> `privet`,
+  `ça` -> `sa`) and aligned character by character, so it covers every language
+  the ASR models can output, and any duration (it works on 30 s windows). Tokens
+  that romanise to nothing (digits, times such as `06:30`, symbols) cannot be
+  aligned and get a zero-width stamp at the previous word's end. The end of a
+  word followed by a long pause may stretch into the silence (a CTC aligner
+  trait). Its 1.2 GB float32 weights are fetched by torchaudio into the torch hub
+  cache (`TORCH_HOME`), not the Hugging Face cache.
+- **Qwen aligner (optional).** `ALIGNER_MODEL=Qwen/Qwen3-ForcedAligner-0.6B-hf`
+  selects the [Qwen3-ForcedAligner](https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B-hf),
+  more precise on most word starts, but with many more words far off or without
+  duration on meetings, more and more as the audio gets longer; it is tuned for 11
+  languages (others are aligned without a language hint, accuracy not validated)
+  and limited to 5 minutes of audio. It was the default before; measured on the
+  SUMM-RE French meetings (all speakers mixed, as production receives a meeting,
+  reference transcripts): word starts off by more than 0.5 s, Qwen 13% (30 s
+  segments) to 22% (300 s), MMS 6%, Cohere Transcribe 2's own timestamps 3%;
+  words left without duration, Qwen about 20%, MMS and Cohere Transcribe 2 none.
+- **Fallback.** `ALIGNER_FALLBACK_MODEL` (none by default) names a second aligner
+  for the requests the first one does not cover: only useful behind the Qwen
+  aligner (`ALIGNER_FALLBACK_MODEL=mms`, for the other languages and files over
+  5 minutes; the timestamps then come from one aligner or the other depending on
+  the request).
 - Set `ALIGNER_MODEL=` (empty) or `ALIGNER_MODEL=none` to disable alignment; the
   `words` field is then returned empty for metadata requests.
-- **MMS aligner.** `ALIGNER_MODEL=mms` selects Meta's MMS forced aligner instead
-  (torchaudio's `MMS_FA` bundle: a 300M wav2vec2 CTC model trained on 1,100+
-  languages). It is language-agnostic: each word is romanised with `uroman`
-  (`Привет` -> `privet`, `ça` -> `sa`) and aligned character by character, so
-  it covers every language the ASR models can output. Tokens that romanise to
-  nothing (digits, times such as `06:30`, symbols) cannot be aligned and get a
-  zero-width stamp at the previous word's end. Word starts are reliable; the
-  end of a word followed by a long pause may stretch into the silence (a CTC
-  aligner trait). Its 1.2 GB float32 weights are
-  fetched by torchaudio into the torch hub cache (`TORCH_HOME`), not the
-  Hugging Face cache.
-- **Fallback (default).** `ALIGNER_FALLBACK_MODEL` (default `mms`) keeps the
-  Qwen aligner for the requests it covers (its 11 tuned languages, audio up to
-  its documented 5-minute limit) and routes the others to MMS: another language
-  (forced or detected), or a file longer than 5 minutes (on the `vllm` backend
-  the whole file is aligned in one pass; MMS has no duration limit). The
-  fallback is loaded at startup with the primary aligner (on GPU), so the
-  worker's GPU memory does not grow later; the first start downloads its
-  1.2 GB unless the torch hub cache is already populated (the Docker
-  `~/.cache` mount covers it). Set `ALIGNER_FALLBACK_MODEL=none` to always use
-  the primary aligner (long audio is then still aligned with it, with a warning
-  in the logs).
 
 ## Notes and Limitations
 
@@ -476,23 +545,27 @@ forced-alignment model, [`Qwen3-ForcedAligner-0.6B-hf`](https://huggingface.co/Q
   with an explicit error. Convert such files to WAV upstream.
 - **Word timestamps** come from the forced-alignment model (see above), which
   runs only on metadata requests. Disable it with `ALIGNER_MODEL=none`.
-- **Long audio**: handling depends on the backend.
+- **Long audio**: handling depends on the backend and the model.
   - On the **`vllm`** backend, vLLM chunks long audio **server-side** (~30 s
     windows, split at quiet points with a short overlap), so `LONG_FILE_THRESHOLD`
     / `LONG_FILE_CHUNK_LEN` have **no effect**. Exceptions: Voxtral, which vLLM
-    feeds whole (its context grows with the audio duration), and Granite-Speech
-    (sent to the chat endpoint, see [Granite-Speech](#granite-speech)). For them
-    the engine cuts files longer than `LONG_FILE_THRESHOLD` into
-    `LONG_FILE_CHUNK_LEN` pieces itself, as on the `transformers` backend (for
-    Granite-Speech, 120 s by default instead of 240 s), so they work on any
+    feeds whole (its context grows with the audio duration), and the models sent
+    to the chat endpoint: Granite-Speech (see [Granite-Speech](#granite-speech))
+    and Phi-4-multimodal. For them the engine cuts files longer than
+    `LONG_FILE_THRESHOLD` into `LONG_FILE_CHUNK_LEN` pieces itself, as on the
+    `transformers` backend (by default 240 s, but 120 s for Granite-Speech and
+    40 s for Phi-4-multimodal, as their cards advise), so they work on any
     length with the default memory settings.
-  - On the **`transformers`** backend, only models that do not self-chunk
-    (Qwen3-ASR) are chunked by the engine: files longer than `LONG_FILE_THRESHOLD`
-    seconds are transcribed in consecutive non-overlapping chunks of
-    `LONG_FILE_CHUNK_LEN` seconds (word timestamps offset per chunk), avoiding
-    out-of-memory / truncation. A word spoken across a chunk boundary may be split
-    there; keep chunks a few minutes long to make this rare. Seq2seq models
-    (Cohere) self-chunk, so these vars do not affect them either.
+  - On the **`transformers`** backend, the models that do not cut long audio
+    themselves are chunked by the engine: Qwen3-ASR, Omnilingual ASR (40 s by
+    default, see above) and the non-autoregressive Granite-Speech. Files longer
+    than `LONG_FILE_THRESHOLD` seconds are transcribed in consecutive
+    non-overlapping chunks of `LONG_FILE_CHUNK_LEN` seconds (word timestamps
+    offset per chunk), avoiding out-of-memory / truncation. A word spoken across
+    a chunk boundary may be split there. Cohere Transcribe (both versions) and
+    Whisper cut long audio themselves, so these vars do not affect them.
+  - When `LONG_FILE_THRESHOLD` or `LONG_FILE_CHUNK_LEN` is set, it replaces the
+    per-model values above for every model the engine chunks.
 - Efficiency: the default attention (`sdpa`) already uses Flash-Attention
   kernels on supported GPUs, so it is efficient out of the box. Other knobs:
   `DTYPE`, `MAX_NEW_TOKENS`, and `ATTN_IMPLEMENTATION=flash_attention_2` (opt-in;

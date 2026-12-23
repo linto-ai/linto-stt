@@ -11,10 +11,10 @@ def transcribe_http(base_url: str, audio_path: str, language: str = None,
     """POST an audio file to /transcribe and return the transcription text (the
     whole response dict with `full=True`).
 
-    The first request can be slow: with lazy-loaded engines (e.g. NeMo on
-    http+cpu, which skips startup warmup) it triggers the model load + first
-    decode on CPU. The default read timeout therefore matches the server
-    startup budget (--server-timeout, default 600s) rather than a short value.
+    The server loads its model and runs a warmup transcription before serving, so
+    requests do not wait for the load; a request can still be slow (long audio,
+    CPU decoding). The default read timeout therefore matches the server startup
+    budget (--server-timeout, default 600s) rather than a short value.
     """
     url = f"{base_url}/transcribe"
     params = {}
@@ -25,7 +25,7 @@ def transcribe_http(base_url: str, audio_path: str, language: str = None,
 
     logger.info(
         f"Transcribing {audio_path.split('/')[-1]} via HTTP POST {url} "
-        f"(the first request triggers the lazy model load, so it may be slow)..."
+        f"(it may be slow on CPU or for long audio)..."
     )
     with open(audio_path, "rb") as f:
         files = {"file": (audio_path.split("/")[-1], f, "audio/wav")}
@@ -92,7 +92,7 @@ def transcribe_websocket(ws_url: str, audio_path: str, language: str = None,
 
     logger.info(
         f"Streaming {audio_path.split('/')[-1]} to {ws_url} "
-        f"(first audio triggers the lazy model load, so it may be slow)..."
+        f"(it may be slow on CPU)..."
     )
     with ws_client.connect(ws_url, open_timeout=timeout) as conn:
         conn.send(json.dumps(config))
@@ -131,9 +131,10 @@ def transcribe_celery(audio_filename: str, language: str = None,
     Without it the task goes to the default "celery" queue, which the worker
     does not consume, and result.get() times out.
 
-    `timeout` must cover the worker's lazy model load on the first task (NeMo
-    loads on first use, not at startup), so it matches the server budget rather
-    than a short value.
+    `timeout` must cover the first task, which can wait for the worker to finish
+    its startup warmup (on CPU, each forked worker process loads the model and runs
+    a warmup transcription before taking tasks), so it matches the server budget
+    rather than a short value.
     """
     from celery import Celery
 
@@ -151,7 +152,7 @@ def transcribe_celery(audio_filename: str, language: str = None,
 
     logger.info(
         f"Sending Celery 'transcribe_task' for {audio_filename} to {broker_url} "
-        f"(first task triggers the lazy model load, so it may be slow)..."
+        f"(the first task may wait for the worker's warmup)..."
     )
     result = app.send_task("transcribe_task", args=args, queue=queue)
     try:

@@ -82,7 +82,7 @@ Mount cache with `-v ~/.cache:/root/.cache` to avoid re-downloads.
 
 ## Whisper Models
 
-The model is downloaded on first transcription and cached. You can specify a model by size name, HuggingFace identifier, or local path.
+The model is downloaded at the first start and cached, and loaded at startup with one warmup transcription (so that no request waits for it). You can specify a model by size name, HuggingFace identifier, or local path.
 
 ### OpenAI Whisper Models
 
@@ -102,7 +102,7 @@ English-only:
 [small.en](https://openaipublic.azureedge.net/main/whisper/models/f953ad0fd29cacd07d5a9eda5624af0f6bcf2258be67c92b79389873d91e0872/small.en.pt) |
 [medium.en](https://openaipublic.azureedge.net/main/whisper/models/d7440d1dc186f76616474e0ff0b3b6b879abc9d1a4926b7adfa41db2d497ab4f/medium.en.pt)
 
-HuggingFace models like [distil-whisper/distil-large-v2](https://huggingface.co/distil-whisper/distil-large-v2) are also supported (use the identifier directly or download locally).
+HuggingFace models like [distil-whisper/distil-large-v2](https://huggingface.co/distil-whisper/distil-large-v2) are also supported (use the identifier directly or download locally), e.g. [TheStageAI/thewhisper-large-v3-turbo](https://huggingface.co/TheStageAI/thewhisper-large-v3-turbo) (a fine-tune of large-v3-turbo; only its standard checkpoint, not its accelerated variants). They are converted to CTranslate2 at the first use (in `~/.cache/ctranslate2/converters`), which needs torch and transformers: the engine installs them if missing.
 
 If you used Whisper locally before, models are in `~/.cache/whisper`.
 
