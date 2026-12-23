@@ -165,6 +165,12 @@ def _transcribe_segment(model, audio, with_word_timestamps, language, prompt,
     if with_word_timestamps and NATIVE_WORD_TIMESTAMPS and getattr(model.asr, "native_word_timestamps", False):
         # The model's own word timestamps (forced aligner as the fallback).
         text, detected, timed = model.asr.transcribe_with_words(audio, language=language, prompt=prompt)
+        # No forced alignment follows to give the memory back (see _align_words): do
+        # it here. Otherwise PyTorch keeps the memory of each request reserved, and
+        # files of growing durations fragment it (Cohere Transcribe 2.0-nano: 8.4 GB
+        # reserved after a 20-minute file, instead of 5.2 GB). Time cost not measurable.
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
     else:
         text, detected = model.asr.transcribe(audio, language=language, prompt=prompt)
     # Normalise to an ISO code: a detected language comes back as a full English
