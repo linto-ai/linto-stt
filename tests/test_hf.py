@@ -1310,7 +1310,8 @@ class TestHfLongFileChunking:
 
         calls = []
 
-        def fake_segment(model, audio, with_word_timestamps, language, prompt):
+        def fake_segment(model, audio, with_word_timestamps, language, prompt,
+                         aligner_language=None):
             idx = len(calls)
             calls.append(len(audio))
             text = f"word{idx}."
